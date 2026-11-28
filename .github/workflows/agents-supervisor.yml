@@ -268,6 +268,12 @@ jobs:
             if python3 scripts/check-links.py >> /tmp/agent/checks.txt 2>&1; then r=passed; else r=FAILED; ok=0; fi
             echo "| Link check | $where | $r |" >> /tmp/agent/table.md
           fi
+          # Docs-only PR (every file *.md or under docs/; owner, 2026-11-28, AICapabilityCheck#51): the Gradle
+          # build proves nothing there and took 15+ minutes, so only the non-Gradle parts of the verify run.
+          if [ -n "$VERIFY" ] && ! grep -qvE '\.md$|^docs/' /tmp/agent/files.txt; then
+            VERIFY=$(sed 's/ && /\n/g' <<<"$VERIFY" | grep -v '^\./gradlew' | sed ':a;N;$!ba;s/\n/ \&\& /g' || true)
+            echo "| Gradle build | $where | skipped: docs-only change |" >> /tmp/agent/table.md
+          fi
           if [ -n "$VERIFY" ] && [ "${VERIFY#./gradlew}" != "$VERIFY" ] && [ ! -f gradlew ]; then
             echo "verify: skipped (no gradlew yet)" >> /tmp/agent/checks.txt
             echo "| \`$VERIFY\` | $where | skipped: no build files yet |" >> /tmp/agent/table.md
