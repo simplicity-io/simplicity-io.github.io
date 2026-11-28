@@ -145,5 +145,14 @@ jobs:
             echo "<!-- verification -->"; } > /tmp/agent/body.md
           [ -z "$PR" ] || gh pr edit "$PR" --body-file /tmp/agent/body.md   # before the push starts the review
           git push -q -u origin "$B"            # App token: a push to an open PR starts the Supervisor review
-          [ -n "$PR" ] || gh pr create --draft --head "$B" --base main --title "$title" -F /tmp/agent/body.md
+          if [ -z "$PR" ]; then
+            url=$(gh pr create --draft --head "$B" --base main --title "$title" -F /tmp/agent/body.md)
+            # Owner, 2026-11-28 (AICapabilityCheck#51 "no label, no linking"): the PR carries the issue's kind and
+            # agent labels, and the issue says where the PR is and what happens next.
+            lb=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:") or startswith("agent:"))] | join(",")')
+            [ -z "$lb" ] || gh pr edit "$url" --add-label "$lb" || true
+            gh issue comment "$N" --body "${ICON} **${ROLE^}:** opened $url (draft). The Supervisor review runs now; this issue gets a line when it passes or needs you."
+          else
+            gh issue comment "$N" --body "${ICON} **${ROLE^}:** updated #$PR for your comment; the Supervisor review runs again."
+          fi
           set_state "$N" in-review
