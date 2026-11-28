@@ -59,6 +59,9 @@ jobs:
           N: ${{ github.event.issue.number }}
         run: |
           echo "/.handbook/" >> .git/info/exclude
+          # A gradlew stored without the exec bit (UltimatePlatformInspector#4, 2026-11-28) blocked the verify command,
+          # which the engineer may only run as ./gradlew. Set the bit in the checkout only; nothing is committed.
+          [ ! -f gradlew ] || { chmod +x gradlew; git config core.fileMode false; }
           source "$H/.agents/lib.sh"
           set_state "$N" in-progress
           B="agent/issue-$N"; echo "B=$B" >> "$GITHUB_ENV"
