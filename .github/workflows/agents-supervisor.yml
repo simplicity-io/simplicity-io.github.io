@@ -356,6 +356,8 @@ jobs:
             else
               { echo; echo "Owner merge needed: $why"; } >> /tmp/agent/c.md
               gh pr comment "$PR" -F /tmp/agent/c.md
+              # The owner follows the issue (owner, 2026-11-28, AICapabilityCheck#49): say there that the PR waits.
+              [ -z "$N" ] || gh issue comment "$N" --body "👔 **Supervisor:** ready for you: $(gh pr view "$PR" --json url --jq .url) passed review. Merge it, or comment on the PR or here to change it. ($why)" || true
             fi
             gh pr edit "$PR" --add-reviewer "$OWNER" || true
             [ -z "$N" ] || set_state "$N" awaiting-owner
@@ -895,6 +897,46 @@ jobs:
             set_state "$N" awaiting-owner
             exit 1
           fi
+
+  # Owner comment while an agent round runs or a PR is in review (owner, 2026-11-28, AICapabilityCheck#49: a
+  # comment during the writer's round got no reply and was never read). Triage only takes comments in
+  # awaiting-owner. This job waits for the running round (same concurrency group as the worker), acknowledges
+  # the comment and starts a new round, which reads every owner comment on the issue. No model, no tokens.
+  issue-note:
+    if: >-
+      vars.AGENTS_ENABLED != 'false' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' && github.event.sender.login == github.repository_owner &&
+      !contains(github.event.comment.body, '<!-- agent:') &&
+      (contains(github.event.issue.labels.*.name, 'agent:engineer') || contains(github.event.issue.labels.*.name, 'agent:writer')) &&
+      (contains(github.event.issue.labels.*.name, 'state:in-progress') || contains(github.event.issue.labels.*.name, 'state:in-review') ||
+       contains(github.event.issue.labels.*.name, 'state:ready-to-work') || contains(github.event.issue.labels.*.name, 'state:changes-requested')) &&
+      !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: issue-${{ github.event.issue.number }}
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          # Runs after the round that was going when the owner wrote; look at the issue as it is now.
+          read -r st labels < <(gh issue view "$N" --json state,labels --jq '.state + " " + ([.labels[].name] | join(","))')
+          [ "$st" = OPEN ] || exit 0
+          case ",$labels," in *,needs:local,*|*,needs:console,*|*,owner:decision,*|*,state:done,*|*,state:blocked,*) exit 0 ;; esac
+          pr=$(gh pr list --head "agent/issue-$N" --state open --json url --jq '.[0].url // empty')
+          gh issue comment "$N" --body "👔 **Supervisor:** got your comment; starting a new round that reads it${pr:+ and updates $pr}."
+          old=$(tr ',' '\n' <<<"$labels" | grep '^state:' | paste -sd, -)
+          [ -z "$old" ] || gh issue edit "$N" --remove-label "$old" >/dev/null
+          gh issue edit "$N" --add-label state:changes-requested >/dev/null   # App token: starts the worker round
 
   # Owner's pasted screenshots show at 50% width (owner, 2026-11-27): GitHub pastes them at full size. Rewrites the
   # owner's new or edited comment, or new issue / PR body, with GITHUB_TOKEN (its edits start no workflows, so no loop).
