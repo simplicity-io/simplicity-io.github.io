@@ -99,6 +99,39 @@ jobs:
                 --jq '[.comments[] | select(.author.login == "'"$GITHUB_REPOSITORY_OWNER"'" and (.body | contains("<!-- agent") | not))] | .[-4:][] | "\n---\n" + .body'
             } >> /tmp/agent/issue.md || echo "::warning::could not add the owner's PR comments"
           fi
+      # Site builds (owner, 2026-11-29, site#10): an app's site pages come from its own build script, which the writer
+      # (file edits only) can't run, so that round failed. When a site issue names an app's docs/public/build_site.py
+      # (or a <!-- site-build repo=<App> ref=<sha> --> marker), this fixed step runs it into the checkout first; the writer
+      # then only checks and tidies, and the script's output counts as allowed files in Deliver.
+      - name: Site build
+        if: env.SKIP != '1' && github.repository == 'simplicity-io/simplicity-io.github.io' && inputs.role == 'writer'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          : > /tmp/agent/built.txt
+          body=$(gh issue view "$N" --json body --jq .body)
+          m=$(grep -oE '<!-- site-build repo=[A-Za-z0-9._-]+( ref=[0-9a-f]{7,40})? -->' <<<"$body" | tail -1 || true)
+          if [ -n "$m" ]; then
+            repo=$(sed -E 's/.*repo=([A-Za-z0-9._-]+).*/\1/' <<<"$m"); ref=$(grep -oE 'ref=[0-9a-f]+' <<<"$m" | cut -d= -f2 || true)
+          else
+            grep -q 'docs/public/build_site\.py' <<<"$body" || { echo "no site build named"; exit 0; }
+            repo=$(grep -oE 'simplicity-io/[A-Za-z0-9._-]+' <<<"$body" | grep -vE '/(simplicity-io\.github\.io|studio-handbook-github)$' | head -1 || true)
+            repo=${repo#simplicity-io/}; ref=$(grep -oE '\bat [0-9a-f]{7,40}\b' <<<"$body" | head -1 | cut -d' ' -f2 || true)
+          fi
+          [ -n "$repo" ] || { echo "no app repo named"; exit 0; }
+          src=/tmp/agent/site-src
+          git clone -q "https://x-access-token:$GH_TOKEN@github.com/simplicity-io/$repo.git" "$src"
+          [ -z "$ref" ] || git -C "$src" checkout -q "$ref"
+          [ -f "$src/docs/public/build_site.py" ] || { echo "::warning::$repo has no docs/public/build_site.py"; exit 0; }
+          # The app's own studio script, run without any token in its environment.
+          (cd "$src" && env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 python3 docs/public/build_site.py "$GITHUB_WORKSPACE") | tail -20
+          git status --porcelain -uall | cut -c4- > /tmp/agent/built.txt
+          { echo; echo "# Site build already done (workflow)"
+            echo "The workflow ran simplicity-io/$repo docs/public/build_site.py at $(git -C "$src" rev-parse --short HEAD) into this"
+            echo "checkout. Its output is in the working tree: $(wc -l < /tmp/agent/built.txt) files. Don't rebuild by hand. Run"
+            echo "\`python3 scripts/check-site.py\` in your head (read the pages it checks), fix only real problems, and say what you checked."
+          } >> /tmp/agent/issue.md
       - name: Work
         if: env.SKIP != '1'
         env:
@@ -178,7 +211,8 @@ jobs:
           if [ -z "$changed" ]; then
             gh issue comment "$N" --body "${ICON} **${ROLE^}:** no change made; owner decision needed. $(jq -r '.summary // [] | join(" ")' /tmp/agent/result.json)"
             gh issue edit "$N" --add-label owner:decision; set_state "$N" blocked; exit 0; fi
-          if [ "$ROLE" = writer ] && grep -vxF -f /tmp/agent/assets.txt <<<"$changed" | grep -qvE "$WRITER_FILES"; then
+          cat /tmp/agent/assets.txt /tmp/agent/built.txt 2>/dev/null > /tmp/agent/allowed.txt || true
+          if [ "$ROLE" = writer ] && grep -vxF -f /tmp/agent/allowed.txt <<<"$changed" | grep -qvE "$WRITER_FILES"; then
             gh issue comment "$N" --body "✍️ **Writer:** stopped, it changed a file type writers may not change (allowed: \`$WRITER_FILES\`)."; set_state "$N" blocked; exit 1; fi
           git config user.name "simplicity-agents[bot]"
           git config user.email "simplicity-agents[bot]@users.noreply.github.com"
