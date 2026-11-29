@@ -298,6 +298,7 @@ jobs:
             { echo "# Diff too large for GitHub ($(wc -l < /tmp/agent/files.txt) files); patches of the first 300 files:"
               gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | "--- " + .filename + " (" + .status + ")\n" + (.patch // "(binary or too large)")' | head -c 400000 || true; } > /tmp/agent/diff.patch
           fi
+          [ ! -f gradlew ] || chmod +x gradlew   # a gradlew stored as 100644 (UPI#4) must not fail the review's verify
           ok=1; : > /tmp/agent/checks.txt
           # Verification table (owner, 2026-11-25): filled by the workflow from what really ran, not by a model.
           where="GitHub Actions, ubuntu-latest (cloud VM)"
