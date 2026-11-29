@@ -8,6 +8,8 @@ on:
     types: [opened, reopened, labeled]
   pull_request:
     types: [opened, synchronize, closed]
+  pull_request_review:
+    types: [submitted]   # the owner's reviews count like comments (handbook templates/app/agents.yml)
   issue_comment:
     types: [created, edited]
   workflow_dispatch:
