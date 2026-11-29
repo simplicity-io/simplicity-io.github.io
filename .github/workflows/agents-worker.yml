@@ -91,6 +91,13 @@ jobs:
           if [ -n "$PR" ]; then
             echo -e "\n---\n# Latest Supervisor review (fix these)" >> /tmp/agent/issue.md
             gh pr view "$PR" --json comments --jq '[.comments[] | select(.body|contains("<!-- supervisor:fix"))] | last | .body' >> /tmp/agent/issue.md
+            # The owner's own words too (owner, 2026-11-29, ACC#55: the fix list pointed at a review the role never saw).
+            { echo -e "\n---\n# The owner's latest reviews and comments on the PR (source of the list above)"
+              gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" --paginate \
+                --jq '.[] | select(.user.login == "'"$GITHUB_REPOSITORY_OWNER"'" and (.body // "") != "") | "\n---\nReview (" + .state + "):\n" + .body' | tail -c 30000
+              gh pr view "$PR" --json comments \
+                --jq '[.comments[] | select(.author.login == "'"$GITHUB_REPOSITORY_OWNER"'" and (.body | contains("<!-- agent") | not))] | .[-4:][] | "\n---\n" + .body'
+            } >> /tmp/agent/issue.md || echo "::warning::could not add the owner's PR comments"
           fi
       - name: Work
         if: env.SKIP != '1'
@@ -100,6 +107,7 @@ jobs:
           MODEL_IN: ${{ inputs.model }}
           TURNS_IN: ${{ inputs.max-turns }}
           VERIFY: ${{ inputs.verify }}
+          TAKEOVER: ${{ contains(github.event.issue.labels.*.name, 'agents:takeover') }}
         run: |
           source "$H/.agents/lib.sh"
           if [ "$ROLE" = engineer ]; then
@@ -111,6 +119,8 @@ jobs:
             model=${MODEL_IN:-claude-haiku-5-5}; turns=30; tools="Read,Grep,Glob,Edit,Write"
           fi
           [ "$TURNS_IN" = 0 ] || turns=$TURNS_IN
+          # agents:takeover (owner, 2026-11-29): the owner asked for the Supervisor's help; any role runs at the high tier.
+          [ "$TAKEOVER" != true ] || { model=claude-opus-5-5; [ "$turns" -ge 60 ] || turns=60; }
           run_claude "$H/.agents/prompts/$ROLE.md" /tmp/agent/out.json --model "$model" --max-turns "$turns" --allowedTools "$tools" \
             --disallowedTools "Bash(git push:*),Bash(git commit:*),Bash(curl:*),Bash(gh:*)"
           json_from_result /tmp/agent/out.json > /tmp/agent/result.json
@@ -128,13 +138,36 @@ jobs:
           BUMP_TITLE: ${{ inputs.bump-title }}
         run: |
           source "$H/.agents/lib.sh"
+          # A step that fails says where (owner, 2026-11-29, site#6: Deliver stopped with no output); the Failure notice
+          # quotes this line on the issue.
+          trap 'echo "Deliver stopped at line $LINENO: $BASH_COMMAND" | tee /tmp/agent/fail.txt' ERR
+          # Images the writer can't make (owner, 2026-11-29, site#7 "empower the writer"): it names handbook assets in
+          # result.json "assets" and this fixed script copies them, resized to px when given. Sources only from the
+          # handbook's assets/, targets only image files outside protected paths; each copy counts as an allowed file.
+          : > /tmp/agent/assets.txt
+          jq -c '(.assets // [])[] | select(type == "object")' /tmp/agent/result.json 2>/dev/null | while read -r a; do
+            from=$(jq -r '.from // ""' <<<"$a"); to=$(jq -r '.to // ""' <<<"$a"); px=$(jq -r '.px // 0' <<<"$a")
+            [[ "$px" =~ ^[0-9]{1,4}$ ]] && [ "$px" -le 2048 ] || px=0
+            root=$(realpath "$H/assets"); src=$(realpath -e "$H/assets/${from#assets/}" 2>/dev/null) || src=""
+            if [ -z "$src" ] || [ "${src#"$root"/}" = "$src" ] || [ ! -f "$src" ]; then echo "asset refused (source): $from"; continue; fi
+            if ! [[ "$to" =~ ^[A-Za-z0-9._/-]+\.(png|jpg|jpeg|webp|svg)$ ]] || [[ "$to" =~ (^|/)\.\.(/|$) ]] || [[ "$to" == /* ]] \
+               || grep -qE "$PROTECTED" <<<"$to"; then echo "asset refused (target): $to"; continue; fi
+            mkdir -p "$(dirname "$to")"
+            if [ "$px" -gt 0 ] && [[ "$to" != *.svg ]]; then
+              python3 -c 'import PIL' 2>/dev/null || python3 -m pip install -q --user pillow >/dev/null
+              python3 -I -c 'import sys; from PIL import Image; i=Image.open(sys.argv[1]); n=int(sys.argv[3]); i.thumbnail((n, n), Image.LANCZOS); i.save(sys.argv[2], optimize=True)' "$src" "$to" "$px"
+            else cp "$src" "$to"; fi
+            echo "$to" >> /tmp/agent/assets.txt; echo "asset copied: $from -> $to (px $px; 0 = as is)"
+          done
           changed=$(git status --porcelain -uall | cut -c4-)
           if [ -f .git/MERGE_HEAD ]; then
             # With main merged in, main's own changes are staged too; judge only what differs from main (the
             # branch's earlier work, checked in earlier rounds, and this round's edits), not what main brought.
             mine=$( { git diff --name-only origin/main; git ls-files -o --exclude-standard; } | sort -u)
             # A merge whose conflicts were not resolved is never committed (markers would ship).
-            bad=$( [ -z "$mine" ] || git grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- $mine 2>/dev/null | head -5 | paste -sd' ' -)
+            # git grep exits 1 when it finds no markers; with lib.sh's pipefail that killed Deliver silently on every
+            # round that merged main (owner, 2026-11-29: site#6, ACC#55).
+            bad=$( [ -z "$mine" ] || { git grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- $mine 2>/dev/null || true; } | head -5 | paste -sd' ' -)
             if [ -n "$bad" ]; then
               gh issue comment "$N" --body "${ICON} **${ROLE^}:** stopped: merging main into this branch left conflicts I could not resolve ($bad). Your next comment starts a new round."
               set_state "$N" blocked; exit 1; fi
@@ -145,7 +178,7 @@ jobs:
           if [ -z "$changed" ]; then
             gh issue comment "$N" --body "${ICON} **${ROLE^}:** no change made; owner decision needed. $(jq -r '.summary // [] | join(" ")' /tmp/agent/result.json)"
             gh issue edit "$N" --add-label owner:decision; set_state "$N" blocked; exit 0; fi
-          if [ "$ROLE" = writer ] && grep -qvE "$WRITER_FILES" <<<"$changed"; then
+          if [ "$ROLE" = writer ] && grep -vxF -f /tmp/agent/assets.txt <<<"$changed" | grep -qvE "$WRITER_FILES"; then
             gh issue comment "$N" --body "✍️ **Writer:** stopped, it changed a file type writers may not change (allowed: \`$WRITER_FILES\`)."; set_state "$N" blocked; exit 1; fi
           git config user.name "simplicity-agents[bot]"
           git config user.email "simplicity-agents[bot]@users.noreply.github.com"
@@ -195,6 +228,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -202,13 +236,20 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
+            [ ! -s /tmp/agent/fail.txt ] || m="$m (\`$(head -c 200 /tmp/agent/fail.txt | tr -d '`')\`)"
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
