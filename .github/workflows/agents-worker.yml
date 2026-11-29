@@ -110,6 +110,9 @@ jobs:
           N: ${{ github.event.issue.number }}
         run: |
           : > /tmp/agent/built.txt
+          # Only an issue the owner, a collaborator or the studio's agents filed picks the repo whose script runs.
+          who=$(gh api "repos/$GITHUB_REPOSITORY/issues/$N" --jq '"\(.author_association) \(.user.login)"')
+          case "$who" in OWNER\ *|MEMBER\ *|COLLABORATOR\ *|*\ simplicity-agents\[bot\]) ;; *) echo "issue author not trusted: $who"; exit 0;; esac
           body=$(gh issue view "$N" --json body --jq .body)
           m=$(grep -oE '<!-- site-build repo=[A-Za-z0-9._-]+( ref=[0-9a-f]{7,40})? -->' <<<"$body" | tail -1 || true)
           if [ -n "$m" ]; then
@@ -121,12 +124,14 @@ jobs:
           fi
           [ -n "$repo" ] || { echo "no app repo named"; exit 0; }
           src=/tmp/agent/site-src
-          git clone -q "https://x-access-token:$GH_TOKEN@github.com/simplicity-io/$repo.git" "$src"
+          # The token goes in a one-off header, so it never lands in the clone's .git/config.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraHeader="AUTHORIZATION: basic $auth" clone -q "https://github.com/simplicity-io/$repo.git" "$src"
           [ -z "$ref" ] || git -C "$src" checkout -q "$ref"
           [ -f "$src/docs/public/build_site.py" ] || { echo "::warning::$repo has no docs/public/build_site.py"; exit 0; }
           # The app's own studio script, run without any token in its environment.
           (cd "$src" && env -i PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 python3 docs/public/build_site.py "$GITHUB_WORKSPACE") | tail -20
-          git status --porcelain -uall | cut -c4- > /tmp/agent/built.txt
+          git status --porcelain -uall --no-renames | cut -c4- > /tmp/agent/built.txt
           { echo; echo "# Site build already done (workflow)"
             echo "The workflow ran simplicity-io/$repo docs/public/build_site.py at $(git -C "$src" rev-parse --short HEAD) into this"
             echo "checkout. Its output is in the working tree: $(wc -l < /tmp/agent/built.txt) files. Don't rebuild by hand. Run"
