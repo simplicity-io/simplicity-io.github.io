@@ -904,7 +904,7 @@ jobs:
             exit 1
           fi
 
-  # Owner comment while an agent round runs or a PR is in review (owner, 2026-11-28, AICapabilityCheck#49: a
+  # Owner comment on an open agent issue in any state but awaiting-owner or done (owner, 2026-11-28, AICapabilityCheck#49: a
   # comment during the writer's round got no reply and was never read). Triage only takes comments in
   # awaiting-owner. This job waits for the running round (same concurrency group as the worker), acknowledges
   # the comment and starts a new round, which reads every owner comment on the issue. No model, no tokens.
@@ -915,8 +915,7 @@ jobs:
       github.event.issue.state == 'open' && github.event.sender.login == github.repository_owner &&
       !contains(github.event.comment.body, '<!-- agent:') &&
       (contains(github.event.issue.labels.*.name, 'agent:engineer') || contains(github.event.issue.labels.*.name, 'agent:writer')) &&
-      (contains(github.event.issue.labels.*.name, 'state:in-progress') || contains(github.event.issue.labels.*.name, 'state:in-review') ||
-       contains(github.event.issue.labels.*.name, 'state:ready-to-work') || contains(github.event.issue.labels.*.name, 'state:changes-requested')) &&
+      !contains(github.event.issue.labels.*.name, 'state:awaiting-owner') && !contains(github.event.issue.labels.*.name, 'state:done') &&
       !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -937,7 +936,10 @@ jobs:
           # Runs after the round that was going when the owner wrote; look at the issue as it is now.
           read -r st labels < <(gh issue view "$N" --json state,labels --jq '.state + " " + ([.labels[].name] | join(","))')
           [ "$st" = OPEN ] || exit 0
-          case ",$labels," in *,needs:local,*|*,needs:console,*|*,owner:decision,*|*,state:done,*|*,state:blocked,*) exit 0 ;; esac
+          # Any state but awaiting-owner (triage reads those) and done; blocked, owner:decision or no state label too
+          # (owner, 2026-11-29, UPI#4: "I am ignored" after an engineer round stopped on owner:decision).
+          case ",$labels," in *,needs:local,*|*,needs:console,*|*,state:done,*|*,state:awaiting-owner,*) exit 0 ;; esac
+          case ",$labels," in *,owner:decision,*) gh issue edit "$N" --remove-label owner:decision >/dev/null ;; esac
           pr=$(gh pr list --head "agent/issue-$N" --state open --json url --jq '.[0].url // empty')
           gh issue comment "$N" --body "👔 **Supervisor:** got your comment; starting a new round that reads it${pr:+ and updates $pr}."
           old=$(tr ',' '\n' <<<"$labels" | grep '^state:' | paste -sd, -)
