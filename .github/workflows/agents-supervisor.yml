@@ -211,6 +211,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -218,13 +219,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -237,7 +244,7 @@ jobs:
 
   review:
     if: >-
-      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.action != 'labeled' &&
       vars.AGENTS_ENABLED != 'false' && (startsWith(github.head_ref, 'agent/issue-') ||
        (github.event.repository.name == 'studio-handbook-github' && startsWith(github.head_ref, 'policy/') &&
         github.event.pull_request.user.login == github.repository_owner))
@@ -424,6 +431,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -431,13 +439,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -596,6 +610,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -603,13 +618,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -703,6 +724,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -710,13 +732,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -788,6 +816,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -795,13 +824,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -895,6 +930,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -902,13 +938,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -1033,6 +1075,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -1040,13 +1083,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -1147,6 +1196,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -1154,13 +1204,19 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
@@ -1170,6 +1226,90 @@ jobs:
             fi
           fi
           gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
+
+  # Takeover label (owner, 2026-11-29: "Supervisor take over, helping out occupied, less capable owner"): the owner adds
+  # agents:takeover to an issue or agent PR. The task leaves a busy DELL (needs:local / needs:console removed) and the
+  # low-tier writer: the cloud engineer does it where this repo has one, else the writer, and either runs at the high
+  # tier while the label is on (agents-worker.yml). Device or console steps come back as needs:local items.
+  takeover:
+    if: >-
+      vars.AGENTS_ENABLED != 'false' && github.event.action == 'labeled' && github.event.label.name == 'agents:takeover' &&
+      github.event.sender.login == github.repository_owner &&
+      (github.event_name == 'issues' || github.event_name == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: issue-${{ github.event.issue.number || github.event.pull_request.number }}
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          IS_PR: ${{ github.event_name == 'pull_request' }}
+          ROLES: ${{ inputs.roles }}
+        run: |
+          N=$NUM
+          if [ "$IS_PR" = true ]; then
+            head=$(gh pr view "$NUM" --json headRefName --jq .headRefName)
+            case "$head" in
+              agent/issue-*) N=${head#agent/issue-}; gh issue edit "$N" --add-label agents:takeover >/dev/null ;;
+              *) gh pr comment "$NUM" --body "👔 **Supervisor:** takeover works on agent PRs (branch \`agent/issue-<n>\`) and issues; this PR is \`$head\`. Add the label to its issue instead."; exit 0 ;;
+            esac
+          fi
+          labels=$(gh issue view "$N" --json labels --jq '[.labels[].name] | join(",")')
+          has() { case ",$labels," in *,"$1",*) return 0 ;; esac; return 1; }
+          from=""
+          for l in needs:local needs:console; do has "$l" && { gh issue edit "$N" --remove-label "$l" >/dev/null; from="the DELL"; }; done
+          if [[ ",$ROLES," == *,engineer,* ]]; then
+            has agent:writer && { gh issue edit "$N" --remove-label agent:writer >/dev/null; from=${from:-the writer}; }
+            has agent:engineer || gh issue edit "$N" --add-label agent:engineer >/dev/null
+            who="the cloud engineer"
+          else
+            has agent:writer || gh issue edit "$N" --add-label agent:writer >/dev/null
+            who="the writer"
+          fi
+          has owner:decision && gh issue edit "$N" --remove-label owner:decision >/dev/null
+          pr=$(gh pr list --head "agent/issue-$N" --state open --json number,url --jq '.[0] // empty | "\(.number) \(.url)"' 2>/dev/null || true)
+          msg="👔 **Supervisor:** taking over (your \`agents:takeover\` label)${from:+, from $from}: $who does this now at the high tier${pr:+, on ${pr#* }}. Steps that need a lab device or a console come back as local checks for the DELL; remove the label to return to the normal tiers."
+          gh issue comment "$N" --body "$msg" >/dev/null
+          [ -z "$pr" ] || [ "$IS_PR" != true ] || gh pr comment "${pr%% *}" --body "$msg" >/dev/null
+          old=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("state:"))] | join(",")')
+          [ -z "$old" ] || gh issue edit "$N" --remove-label "$old" >/dev/null
+          gh issue edit "$N" --add-label "$([ -n "$pr" ] && echo state:changes-requested || echo state:ready-to-work)" >/dev/null   # App token: starts the role
+  # A notes request posted by the DELL (owner login) starts the notes job even if its label step failed
+  # (owner, 2026-11-29: ACC#54 had the marker but no play:notes, as the label didn't exist in that repo yet).
+  notes-marker:
+    if: >-
+      vars.AGENTS_ENABLED != 'false' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner &&
+      contains(github.event.comment.body, '<!-- agents:notes-request') &&
+      contains(github.event.issue.labels.*.name, 'kind:release') && !contains(github.event.issue.labels.*.name, 'play:notes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          sleep 30   # give the DELL's own label step time to land
+          gh issue view "$N" --json labels --jq '.labels[].name' | grep -qx play:notes && exit 0
+          gh label create play:notes --color FBCA04 --description "Supervisor writes release notes" >/dev/null 2>&1 || true
+          gh issue edit "$N" --add-label play:notes   # App token: this label starts the notes job
 
   # Owner comment on an agent issue: open in any state but awaiting-owner, or closed (reopened) (owner, 2026-11-28, AICapabilityCheck#49: a
   # comment during the writer's round got no reply and was never read). Triage only takes comments in
@@ -1241,6 +1381,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
           ATT: ${{ github.run_attempt }}
           JOB: ${{ github.job }}
@@ -1248,13 +1389,112 @@ jobs:
           [ -n "$NUM" ] || exit 0
           R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
           if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
-          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
-            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
+
+  # Owner comments on DELL issues (owner, 2026-11-29, AICapabilityCheck#21: "No one follows up"): issue-note leaves
+  # needs:local / needs:console issues to the DELL, which may be busy or offline, so the owner's question sat unanswered.
+  # The Supervisor answers from the thread, the repo and the rules (read only). Device or console work stays with the
+  # DELL; the reply says so. Comments that start with an agent tag (relays, DELL reports) are not answered.
+  local-note:
+    if: >-
+      vars.AGENTS_ENABLED != 'false' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.sender.login == github.repository_owner && github.event.comment.user.login == github.repository_owner &&
+      !contains(github.event.comment.body, '<!-- agent') && !contains(github.event.comment.body, '<!-- supervisor') &&
+      !startsWith(github.event.comment.body, '📜') && !startsWith(github.event.comment.body, '🤖') &&
+      !startsWith(github.event.comment.body, '👔') && !startsWith(github.event.comment.body, '**Local') &&
+      (contains(github.event.issue.labels.*.name, 'needs:local') || contains(github.event.issue.labels.*.name, 'needs:console'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: issue-${{ github.event.issue.number }}
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name == 'studio-handbook-github' && 'studio-handbook-github' || format('{0},studio-handbook-github', github.event.repository.name) }}
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: simplicity-io/studio-handbook-github, ref: main, path: .handbook, token: "${{ steps.app.outputs.token }}" }
+      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - name: Answer
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          N: ${{ github.event.issue.number }}
+          CID: ${{ github.event.comment.id }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          source "$H/.agents/lib.sh"
+          echo "/.handbook/" >> .git/info/exclude
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$CID/reactions" -f content=eyes >/dev/null || true
+          mkdir -p /tmp/agent
+          { echo "Repository: $GITHUB_REPOSITORY, issue #$N"
+            echo; echo "# The owner's comment"; printf '%s\n' "$COMMENT"
+            echo; gh issue view "$N" --json title,body,labels --jq '"# Issue: " + .title + "\nLabels: " + ([.labels[].name] | join(", ")) + "\n\n" + .body'
+            echo; echo "# Earlier comments (newest last)"
+            gh issue view "$N" --json comments --jq '.comments[-8:][] | "\n---\n" + .author.login + ":\n" + .body'
+          } > /tmp/agent/request.md
+          run_claude "$H/.agents/prompts/supervisor-local-note.md" /tmp/agent/out.json --model "$MODEL" --max-turns 15 --allowedTools "Read,Grep,Glob"
+          json_from_result /tmp/agent/out.json > /tmp/agent/d.json
+          cat /tmp/agent/d.json
+          reply=$(jq -r '.reply // empty' /tmp/agent/d.json)
+          [ -n "$reply" ] || { echo "no reply"; exit 1; }
+          dell=""; [ "$(jq -r '.dell // false' /tmp/agent/d.json)" = true ] && dell=$'\n\nThe device or console part stays with the DELL local agent; it picks this comment up from this issue.'
+          gh issue comment "$N" --body "$(printf '<!-- supervisor:local-note %s -->\n👔 **Supervisor** (on your comment): %s%s' "$CID" "$reply" "$dell")"
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
           else
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
             if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
