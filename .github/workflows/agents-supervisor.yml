@@ -43,6 +43,12 @@ jobs:
       github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
       github.event.sender.login == github.repository_owner && !contains(github.event.comment.body, '<!-- agent:') &&
       contains(github.event.issue.labels.*.name, 'state:awaiting-owner') && !contains(github.event.issue.labels.*.name, 'agent:policy')) || (
+      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' && github.event.sender.login == github.repository_owner &&
+      !contains(github.event.comment.body, '<!-- agent') && !contains(github.event.issue.labels.*.name, 'state:awaiting-owner') &&
+      !contains(github.event.issue.labels.*.name, 'agent:engineer') && !contains(github.event.issue.labels.*.name, 'agent:writer') && !contains(github.event.issue.labels.*.name, 'agent:policy') &&
+      !contains(github.event.issue.labels.*.name, 'kind:policy') && !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console') &&
+      (github.event.issue.user.login == github.repository_owner || github.event.issue.user.login == 'simplicity-agents[bot]')) || (
       github.event_name == 'issue_comment' && github.event.action == 'edited' && !github.event.issue.pull_request &&
       github.event.sender.login == github.repository_owner && github.event.comment.user.login == 'simplicity-agents[bot]' &&
       contains(github.event.comment.body, '**Owner decision needed**') && contains(github.event.comment.body, '- [x]') &&
@@ -188,7 +194,7 @@ jobs:
               set_state "$N" ready-to-work ;;   # App token: this label starts the role's workflow
             ask)
               { echo "👔 **Supervisor** · **Owner decision needed**"; jq -r .question $d; echo; jq -r '.options[] | "- [ ] " + .' $d
-                echo; echo "Tick a box to decide (or reply \`/choose <letter>\` and re-label \`state:triage\`)."; } > /tmp/agent/c.md
+                echo; echo "Tick a box to decide, or reply here in your own words."; } > /tmp/agent/c.md
               gh issue comment "$N" -F /tmp/agent/c.md
               gh issue edit "$N" --add-label owner:decision
               set_state "$N" awaiting-owner ;;
@@ -197,6 +203,37 @@ jobs:
               gh issue comment "$N" -F /tmp/agent/c.md
               set_state "$N" blocked ;;
           esac
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   review:
     if: >-
@@ -245,6 +282,7 @@ jobs:
             # The Policy manager's handbook PR (owner, 2026-11-26): no issue; the PR text is the task. Nothing is
             # blocked; .github changes (the agents' own permissions and tokens) go to the owner (SENSITIVE below).
             N=""; echo "POLICY=1" >> "$GITHUB_ENV"; PROTECTED='a^'
+            echo "Branch: $HEAD (a Policy manager PR)" >> /tmp/agent/issue.md
             gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
           else
             N=${HEAD#agent/issue-}
@@ -260,6 +298,7 @@ jobs:
             { echo "# Diff too large for GitHub ($(wc -l < /tmp/agent/files.txt) files); patches of the first 300 files:"
               gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[] | "--- " + .filename + " (" + .status + ")\n" + (.patch // "(binary or too large)")' | head -c 400000 || true; } > /tmp/agent/diff.patch
           fi
+          [ ! -f gradlew ] || chmod +x gradlew   # a gradlew stored as 100644 (UPI#4) must not fail the review's verify
           ok=1; : > /tmp/agent/checks.txt
           # Verification table (owner, 2026-11-25): filled by the workflow from what really ran, not by a model.
           where="GitHub Actions, ubuntu-latest (cloud VM)"
@@ -377,6 +416,37 @@ jobs:
             [ -z "$N" ] || set_state "$N" changes-requested   # App token: starts the role's workflow again
             # Policy PRs: the Policy manager is subscribed to its PR and pushes the fixes itself.
           fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # The owner's comment on an open agent PR (owner, 2026-11-26): the Supervisor answers it through the
   # roles, never a person: a fix round for the engineer, or a local check or screenshots by the
@@ -418,7 +488,18 @@ jobs:
           case "$head" in agent/issue-*) echo "HEAD_REF=$head" >> "$GITHUB_ENV"; echo "N=${head#agent/issue-}" >> "$GITHUB_ENV"
               # Seen at once (owner, 2026-11-26): an eyes reaction on the owner's comment.
               [ "$REVIEW" = true ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$CID/reactions" -f content=eyes > /dev/null || true ;;
-            *) echo "Not an agent PR ($head): nothing to do." ;; esac
+            policy/*) echo "Policy manager PR ($head): the Policy manager session is subscribed to it." ;;
+            *) # Not a GitHub-agent PR (owner, 2026-11-29 gap audit): a DELL session opened it, and the DELL watcher
+               # follows needs:local issues, not PRs. Hand the comment over as a needs:local issue (one per PR).
+               title=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json title --jq .title)
+               link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR"
+               url=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label needs:local --search "in:title \"Owner comment on PR #$PR\"" --json url --jq '.[0].url // empty')
+               if [ -z "$url" ]; then
+                 printf 'The owner commented on %s (%s), a PR opened by a DELL session. For the session that opened it\n(the tag at the end of the PR body): answer on the PR and close this issue.\n' "$link" "$title" > /tmp/h.md
+                 url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "Owner comment on PR #$PR: $title" --label "needs:local,source:supervisor,state:ready-to-work" -F /tmp/h.md)
+               else gh issue comment "$url" --body "Another owner comment on $link." >/dev/null; fi
+               gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "👔 **Supervisor:** not a GitHub-agent PR, so your comment went to the DELL session that opened it: $url" ;;
+          esac
       - if: env.HEAD_REF != ''
         uses: actions/checkout@v4
         with: { ref: "${{ env.HEAD_REF }}" }
@@ -507,6 +588,37 @@ jobs:
           else
             gh pr comment "$PR" -F /tmp/agent/c.md
           fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # On merge: state:done, hand needs:local items to the DELL local agent, offer a release (owner, 2026-11-25).
   # GITHUB_TOKEN on purpose: the issues it opens start no workflow (no triage, no worker).
@@ -583,6 +695,37 @@ jobs:
               --title "Site: sync from ${GH_REPO#*/} #$PR" -F /tmp/agent/s.md)
             gh pr comment "$PR" --body "👔 **Supervisor:** site changes handed to the site writer: $url"
           fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # The owner ticked a box in the release comment above: open one needs:local release issue per PR, and
   # update it (not a second issue) when a later tick changes the track (owner, 2026-11-26: two quick ticks opened two).
@@ -637,6 +780,37 @@ jobs:
             echo; printf '%s\n' "$clean"; } > /tmp/agent/new.md
           gh api -X PATCH "repos/$GH_REPO/issues/comments/$CID" -F body=@/tmp/agent/new.md >/dev/null
           gh api -X POST "repos/$GH_REPO/issues/comments/$CID/reactions" -f content=rocket >/dev/null || true
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # Track promotions from GitHub (owner, 2026-11-26: "Promote from GitHub"). An agent posts an `agents:promote`
   # comment on a kind:release issue (versionCode, tracks, release notes in ```<language> blocks, one OK box);
@@ -713,6 +887,37 @@ jobs:
             gh issue comment "$N" --body "👔 **Supervisor:** promotion failed, nothing changed on Play: \`$(printf '%s' "$out" | tail -1 | cut -c1-200)\`"
             exit 1
           fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # Release notes by a cloud agent (owner, 2026-11-26). The label play:notes on a kind:release issue (added by
   # triage for the owner's promotion request, or by the DELL after an internal upload) starts it. The request is
@@ -820,6 +1025,37 @@ jobs:
           gh issue comment "$N" -F /tmp/agent/c.md
           gh issue edit "$N" --remove-label play:notes >/dev/null || true
           set_state "$N" awaiting-owner
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # Listing and tester changes in one tick (owner, 2026-11-26, card "Listing & testers too"). An agent posts an
   # `agents:play-change` comment: what and why, one ```json block, one "OK: apply this Play change" box. The
@@ -903,21 +1139,55 @@ jobs:
             set_state "$N" awaiting-owner
             exit 1
           fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
-  # Owner comment while an agent round runs or a PR is in review (owner, 2026-11-28, AICapabilityCheck#49: a
+  # Owner comment on an agent issue: open in any state but awaiting-owner, or closed (reopened) (owner, 2026-11-28, AICapabilityCheck#49: a
   # comment during the writer's round got no reply and was never read). Triage only takes comments in
   # awaiting-owner. This job waits for the running round (same concurrency group as the worker), acknowledges
   # the comment and starts a new round, which reads every owner comment on the issue. No model, no tokens.
   issue-note:
     if: >-
       vars.AGENTS_ENABLED != 'false' &&
-      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
-      github.event.issue.state == 'open' && github.event.sender.login == github.repository_owner &&
-      !contains(github.event.comment.body, '<!-- agent:') &&
-      (contains(github.event.issue.labels.*.name, 'agent:engineer') || contains(github.event.issue.labels.*.name, 'agent:writer')) &&
-      (contains(github.event.issue.labels.*.name, 'state:in-progress') || contains(github.event.issue.labels.*.name, 'state:in-review') ||
-       contains(github.event.issue.labels.*.name, 'state:ready-to-work') || contains(github.event.issue.labels.*.name, 'state:changes-requested')) &&
-      !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console')
+      github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
+      github.event.sender.login == github.repository_owner && github.event.comment.user.login == github.repository_owner &&
+      !contains(github.event.comment.body, '<!-- agent') &&
+      !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console') &&
+      (github.event.issue.user.login == github.repository_owner || github.event.issue.user.login == 'simplicity-agents[bot]') &&
+      ((github.event.action == 'created' && github.event.issue.state == 'closed') ||
+       (github.event.issue.state == 'open' && !contains(github.event.issue.labels.*.name, 'state:awaiting-owner') &&
+        (github.event.action == 'created' || (github.event.action == 'edited' && github.event.changes.body.from != null)) &&
+        (contains(github.event.issue.labels.*.name, 'agent:engineer') || contains(github.event.issue.labels.*.name, 'agent:writer') ||
+         (github.event.action == 'created' && contains(github.event.issue.labels.*.name, 'kind:policy') && !contains(github.event.issue.labels.*.name, 'agent:policy')))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency: issue-${{ github.event.issue.number }}
@@ -933,16 +1203,67 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
           N: ${{ github.event.issue.number }}
+          EDITED: ${{ github.event.action == 'edited' && '1' || '' }}
         run: |
           # Runs after the round that was going when the owner wrote; look at the issue as it is now.
           read -r st labels < <(gh issue view "$N" --json state,labels --jq '.state + " " + ([.labels[].name] | join(","))')
-          [ "$st" = OPEN ] || exit 0
-          case ",$labels," in *,needs:local,*|*,needs:console,*|*,owner:decision,*|*,state:done,*|*,state:blocked,*) exit 0 ;; esac
+          has() { case ",$labels," in *,"$1",*) return 0 ;; esac; return 1; }
+          restate() { local old; old=$(tr ',' '\n' <<<"$labels" | grep '^state:' | paste -sd, -)
+            [ -z "$old" ] || gh issue edit "$N" --remove-label "$old" >/dev/null
+            gh issue edit "$N" --add-label "$1" >/dev/null; }   # App token: the new label starts the next workflow
+          has needs:local || has needs:console && exit 0
+          # Closed issue (owner, 2026-11-29 gap audit): reopen it. Reopening starts triage, which reads every owner
+          # comment; policy issues go to the Policy manager run instead.
+          if [ "$st" = CLOSED ]; then
+            gh issue reopen "$N" >/dev/null
+            if has kind:policy || has agent:policy; then gh issue edit "$N" --add-label agent:policy >/dev/null; restate state:ready-to-work
+              gh issue comment "$N" --body "👔 **Supervisor:** reopened for your comment; the Policy manager picks it up."
+            else gh issue comment "$N" --body "👔 **Supervisor:** reopened for your comment; planning it again."; fi
+            exit 0
+          fi
+          # A policy issue nobody has picked up yet: hand it to the Policy manager run (policy.yml).
+          if has kind:policy && ! has agent:policy; then
+            gh issue edit "$N" --add-label agent:policy >/dev/null; restate state:ready-to-work
+            gh issue comment "$N" --body "👔 **Supervisor:** got your comment; the Policy manager picks this up now."; exit 0
+          fi
+          # Agent issue in any state but awaiting-owner (triage reads those): blocked, done, owner:decision or no state
+          # label too (owner, 2026-11-29, UPI#4: "I am ignored" after an engineer round stopped on owner:decision).
+          has state:awaiting-owner && exit 0
+          has owner:decision && gh issue edit "$N" --remove-label owner:decision >/dev/null
           pr=$(gh pr list --head "agent/issue-$N" --state open --json url --jq '.[0].url // empty')
-          gh issue comment "$N" --body "👔 **Supervisor:** got your comment; starting a new round that reads it${pr:+ and updates $pr}."
-          old=$(tr ',' '\n' <<<"$labels" | grep '^state:' | paste -sd, -)
-          [ -z "$old" ] || gh issue edit "$N" --remove-label "$old" >/dev/null
-          gh issue edit "$N" --add-label state:changes-requested >/dev/null   # App token: starts the worker round
+          gh issue comment "$N" --body "👔 **Supervisor:** got your ${EDITED:+edited }comment; starting a new round that reads it${pr:+ and updates $pr}."
+          restate state:changes-requested
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
   # Owner's pasted screenshots show at 50% width (owner, 2026-11-27): GitHub pastes them at full size. Rewrites the
   # owner's new or edited comment, or new issue / PR body, with GITHUB_TOKEN (its edits start no workflows, so no loop).
