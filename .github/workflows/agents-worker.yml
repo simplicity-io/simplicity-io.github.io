@@ -59,15 +59,30 @@ jobs:
           N: ${{ github.event.issue.number }}
         run: |
           echo "/.handbook/" >> .git/info/exclude
-          # A gradlew stored without the exec bit (UltimatePlatformInspector#4, 2026-11-28) blocked the verify command,
-          # which the engineer may only run as ./gradlew. Set the bit in the checkout only; nothing is committed.
-          [ ! -f gradlew ] || { chmod +x gradlew; git config core.fileMode false; }
           source "$H/.agents/lib.sh"
+          # Work handed to the DELL (needs:local / needs:console) is never done twice (owner, 2026-11-29, UPI#4: a
+          # cloud round ran while UPI DELL did the same work).
+          if gh issue view "$N" --json labels --jq '.labels[].name' | grep -qxE 'needs:(local|console)'; then
+            echo "Handed to the DELL local agent; no cloud round."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           set_state "$N" in-progress
           B="agent/issue-$N"; echo "B=$B" >> "$GITHUB_ENV"
           if git ls-remote --exit-code --heads origin "$B" >/dev/null; then git checkout -q -b "$B" "origin/$B"; else git checkout -q -b "$B"; fi
           mkdir -p /tmp/agent
           { echo "Repository: $GITHUB_REPOSITORY"; echo; } > /tmp/agent/issue.md
+          # Keep the branch current (owner, 2026-11-29, UPI#4: the engineer could not merge main and stopped). The
+          # merge is left uncommitted; Deliver commits it with the work. Conflicts are left for the engineer to fix.
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ] && ! git merge-base --is-ancestor origin/main HEAD; then
+            git config user.name "simplicity-agents[bot]"; git config user.email "simplicity-agents[bot]@users.noreply.github.com"
+            if git merge --no-ff --no-commit origin/main >/dev/null 2>&1; then
+              echo "Note: main was merged into this branch for you (not yet committed); keep it." >> /tmp/agent/issue.md
+            else
+              { echo "Note: main is being merged into this branch and these files have conflict markers; resolve them"
+                echo "(keep both sides' intent), then do the task:"; git diff --name-only --diff-filter=U | sed 's/^/- /'; } >> /tmp/agent/issue.md
+            fi; echo >> /tmp/agent/issue.md
+          fi
+          # A gradlew stored without the exec bit (UltimatePlatformInspector#4) blocks the verify command, which the
+          # engineer may only run as ./gradlew. Set the bit after the branch checkout (before it, the checkout undid it).
+          [ ! -f gradlew ] || { chmod +x gradlew; git config core.fileMode false; }
           gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
           gh issue view "$N" --json comments \
             --jq '.comments[] | select(.author.login|test("simplicity")) | "\n---\n" + .body' >> /tmp/agent/issue.md
@@ -78,6 +93,7 @@ jobs:
             gh pr view "$PR" --json comments --jq '[.comments[] | select(.body|contains("<!-- supervisor:fix"))] | last | .body' >> /tmp/agent/issue.md
           fi
       - name: Work
+        if: env.SKIP != '1'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ROLE: ${{ inputs.role }}
@@ -100,6 +116,7 @@ jobs:
           json_from_result /tmp/agent/out.json > /tmp/agent/result.json
           cat /tmp/agent/result.json
       - name: Deliver
+        if: env.SKIP != '1'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           N: ${{ github.event.issue.number }}
@@ -112,6 +129,17 @@ jobs:
         run: |
           source "$H/.agents/lib.sh"
           changed=$(git status --porcelain -uall | cut -c4-)
+          if [ -f .git/MERGE_HEAD ]; then
+            # With main merged in, main's own changes are staged too; judge only what differs from main (the
+            # branch's earlier work, checked in earlier rounds, and this round's edits), not what main brought.
+            mine=$( { git diff --name-only origin/main; git ls-files -o --exclude-standard; } | sort -u)
+            # A merge whose conflicts were not resolved is never committed (markers would ship).
+            bad=$( [ -z "$mine" ] || git grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- $mine 2>/dev/null | head -5 | paste -sd' ' -)
+            if [ -n "$bad" ]; then
+              gh issue comment "$N" --body "${ICON} **${ROLE^}:** stopped: merging main into this branch left conflicts I could not resolve ($bad). Your next comment starts a new round."
+              set_state "$N" blocked; exit 1; fi
+            changed=$mine
+          fi
           if grep -qE "$PROTECTED" <<<"$changed"; then
             gh issue comment "$N" --body "${ICON} **${ROLE^}:** stopped, a protected path was changed."; set_state "$N" blocked; exit 1; fi
           if [ -z "$changed" ]; then
@@ -136,6 +164,9 @@ jobs:
           # PR body, rewritten each round; the review fills in the part after <!-- verification -->.
           r=/tmp/agent/result.json
           { echo "${ICON} **${ROLE^}**"; echo; jq -r '.summary[] | "- " + .' $r
+            if [ "$(jq '(.questions // []) | map(select(. != "")) | length' $r)" -gt 0 ]; then
+              echo; echo "**Open questions for the owner** (done meanwhile with the reading in the summary)"
+              jq -r '.questions[] | select(. != "") | "- " + .' $r; fi
             if [ "$ROLE" = engineer ]; then
               echo; echo "**Checks the ${ROLE} reports** (GitHub Actions, ubuntu-latest; self-reported)"
               jq -r 'if (.checks // []) == [] then "- none reported" else .checks[] | "- " + . end' $r
