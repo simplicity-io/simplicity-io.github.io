@@ -156,3 +156,34 @@ jobs:
             gh issue comment "$N" --body "${ICON} **${ROLE^}:** updated #$PR for your comment; the Supervisor review runs again."
           fi
           set_state "$N" in-review
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          t=$(gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically within the hour; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
