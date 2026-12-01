@@ -35,6 +35,7 @@ jobs:
         contains(github.event.issue.labels.*.name, 'agents:retry'))))) &&
       !contains(github.event.issue.labels.*.name, 'needs:local') &&
       !contains(github.event.issue.labels.*.name, 'needs:console') &&
+      !(github.event.action == 'opened' && contains(github.event.issue.labels.*.name, 'agent:engineer')) &&
       (github.event.issue.user.login == github.repository_owner ||
        github.event.issue.user.login == 'simplicity-agents[bot]') &&
       (github.event.action != 'labeled' ||
@@ -392,6 +393,8 @@ jobs:
           labels=""; [ -z "$N" ] || labels=$(gh issue view "$N" --json labels --jq '.labels[].name'); files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
           grep -qx 'owner:decision' <<<"$labels" && { auto=0; why="owner decision on the issue"; }
           grep -qE "$SENSITIVE" <<<"$files" && { auto=0; why="touches rules, decisions or build settings"; }
+          # News pages on the site (owner, 2026-12-01; ACC CLAUDE.md "News page"): the owner approves every News update.
+          [ "$GITHUB_REPOSITORY" != simplicity-io/simplicity-io.github.io ] || ! grep -qE '(^|/)news/' <<<"$files" || { auto=0; why="changes a News page: the owner approves News"; }
           size=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
           [ "$size" -le 300 ] || { auto=0; why="large diff ($size lines)"; }
           [ "$rounds" -lt 2 ] || { auto=0; why="needed $rounds fix rounds"; }
