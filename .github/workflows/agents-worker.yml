@@ -243,6 +243,10 @@ jobs:
               echo; echo "**Checks the ${ROLE} reports** (GitHub Actions, ubuntu-latest; self-reported)"
               jq -r 'if (.checks // []) == [] then "- none reported" else .checks[] | "- " + . end' $r
             fi
+            # Site hand-off (owner, 2026-12-01): "site_changes" becomes the section the Supervisor's done job opens as a
+            # site issue after the merge (agents-supervisor.yml "Site hand-off").
+            if [ "$(jq '(.site_changes // []) | map(select(. != "")) | length' $r)" -gt 0 ]; then
+              echo; echo "## Site changes needed"; jq -r '.site_changes[] | select(. != "") | "- " + .' $r; echo; echo "## Links"; fi
             echo; echo "Fixes #$N"; echo
             echo "<!-- screens: $(jq -c '[(.screens // [])[] | {name,args,night,locale,tablet}]' $r) -->"
             echo "<!-- verification -->"; } > /tmp/agent/body.md
