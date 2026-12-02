@@ -86,6 +86,24 @@ jobs:
           gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
           gh issue view "$N" --json comments \
             --jq '.comments[] | select(.author.login|test("simplicity")) | "\n---\n" + .body' >> /tmp/agent/issue.md
+          # Screenshots (owner, 2026-12-02, site#18: Search Console screenshots never reached the writer, which has no gh
+          # and stopped). Images in the issue and the studio's comments are fetched through GitHub's signed links
+          # (body_html; they expire in minutes) and listed for the role to Read. At most 8, PNG/JPEG/GIF/WebP only.
+          mkdir -p /tmp/agent/images
+          { gh api "repos/$GITHUB_REPOSITORY/issues/$N" -H "Accept: application/vnd.github.full+json" --jq .body_html
+            gh api "repos/$GITHUB_REPOSITORY/issues/$N/comments" --paginate -H "Accept: application/vnd.github.full+json" \
+              --jq '.[] | select(.user.login|test("simplicity")) | .body_html'
+          } 2>/dev/null | grep -oE 'src="https://private-user-images\.githubusercontent\.com/[^"]+"' | sed 's/^src="//;s/"$//;s/&amp;/\&/g' \
+            | awk '!seen[$0]++' | head -8 > /tmp/agent/image-urls.txt || true
+          i=0; while read -r u; do i=$((i+1)); f=/tmp/agent/images/image-$i
+            curl -sfL --max-time 30 --max-filesize 20000000 -o "$f" "$u" || { rm -f "$f"; continue; }
+            case "$(file -b --mime-type "$f")" in image/png) mv "$f" "$f.png";; image/jpeg) mv "$f" "$f.jpg";;
+              image/gif) mv "$f" "$f.gif";; image/webp) mv "$f" "$f.webp";; *) rm -f "$f";; esac
+          done < /tmp/agent/image-urls.txt
+          if ls /tmp/agent/images/image-* >/dev/null 2>&1; then
+            { echo; echo "---"; echo "# Images attached to this issue (open each with Read; they are part of the request)"
+              ls /tmp/agent/images/image-* | sed 's/^/- /'; } >> /tmp/agent/issue.md
+          fi
           PR=$(gh pr list --head "$B" --state open --json number --jq '.[0].number // empty')
           echo "PR=$PR" >> "$GITHUB_ENV"
           if [ -n "$PR" ]; then
@@ -155,6 +173,9 @@ jobs:
             echo "Verify command you may run: ${VERIFY:-none}" >> /tmp/agent/issue.md
           else
             model=${MODEL_IN:-claude-haiku-5-5}; turns=30; tools="Read,Grep,Glob,Edit,Write"
+            # The site's own check, which writer.md tells it to run (owner, 2026-12-02, site#18: it was never allowed).
+            [ ! -f scripts/check-site.py ] || [ "$GITHUB_REPOSITORY" != simplicity-io/simplicity-io.github.io ] \
+              || tools="$tools,Bash(python3 scripts/check-site.py)"
           fi
           [ "$TURNS_IN" = 0 ] || turns=$TURNS_IN
           # agents:takeover (owner, 2026-11-29): the owner asked for the Supervisor's help; any role runs at the high tier.
