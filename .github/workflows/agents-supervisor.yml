@@ -158,7 +158,11 @@ jobs:
                 repo=$(jq -r ".parts[$i].repo" $d); title=$(jq -r ".parts[$i].title" $d)
                 if ! grep -qx "$repo" /tmp/agent/repos.txt || [ "$repo" = studio ]; then echo "- ⚠️ \`$repo\`: not a repo the agents work in; skipped" >> /tmp/agent/c.md; continue; fi
                 { echo "Part of $GITHUB_REPOSITORY#$N (owner's cross-app request), filed by the Supervisor (basis: sub-issue of its own plan)."; echo
-                  jq -r ".parts[$i].body" $d; } > /tmp/agent/p.md
+                  jq -r ".parts[$i].body" $d
+                  # The owner's own words and images go along (owner, 2026-12-02, site#18: the part said "see the
+                  # screenshots on the original issue", which the worker can't open).
+                  echo; echo "## The owner's original request (copied from $GITHUB_REPOSITORY#$N)"; echo
+                  gh issue view "$N" --json body --jq .body | head -c 20000; } > /tmp/agent/p.md
                 if [ "simplicity-io/$repo" = "$GITHUB_REPOSITORY" ]; then tok=$GH_TOKEN; else tok=$WIDE_TOKEN; fi
                 url=$(GH_TOKEN=$tok gh issue create -R "simplicity-io/$repo" --title "$title" -F /tmp/agent/p.md) && opened=1 \
                   && echo "- [ ] $url" >> /tmp/agent/c.md || echo "- ⚠️ \`$repo\`: issue could not be opened" >> /tmp/agent/c.md
