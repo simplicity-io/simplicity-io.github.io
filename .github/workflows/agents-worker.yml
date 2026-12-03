@@ -121,10 +121,22 @@ jobs:
       # (file edits only) can't run, so that round failed. When a site issue names an app's docs/public/build_site.py
       # (or a <!-- site-build repo=<App> ref=<sha> --> marker), this fixed step runs it into the checkout first; the writer
       # then only checks and tidies, and the script's output counts as allowed files in Deliver.
+      # The job's App token covers only the site and the handbook, so the app clone failed ("repository not found";
+      # owner, 2026-12-03, site#15 and site#20). A second token, read-only contents, reaches the app repos.
+      - uses: actions/create-github-app-token@v1
+        id: apps
+        if: env.SKIP != '1' && github.repository == 'simplicity-io/simplicity-io.github.io' && inputs.role == 'writer'
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: AICapabilityCheck,MainlineModuleInfo,AndroidLinuxTerminal,UltimatePlatformInspector
+          permission-contents: read
       - name: Site build
         if: env.SKIP != '1' && github.repository == 'simplicity-io/simplicity-io.github.io' && inputs.role == 'writer'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          CLONE_TOKEN: ${{ steps.apps.outputs.token }}
           N: ${{ github.event.issue.number }}
         run: |
           : > /tmp/agent/built.txt
@@ -143,7 +155,7 @@ jobs:
           [ -n "$repo" ] || { echo "no app repo named"; exit 0; }
           src=/tmp/agent/site-src
           # The token goes in a one-off header, so it never lands in the clone's .git/config.
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          auth=$(printf 'x-access-token:%s' "$CLONE_TOKEN" | base64 -w0)
           git -c http.extraHeader="AUTHORIZATION: basic $auth" clone -q "https://github.com/simplicity-io/$repo.git" "$src"
           [ -z "$ref" ] || git -C "$src" checkout -q "$ref"
           [ -f "$src/docs/public/build_site.py" ] || { echo "::warning::$repo has no docs/public/build_site.py"; exit 0; }
