@@ -225,8 +225,9 @@ jobs:
                || grep -qE "$PROTECTED" <<<"$to"; then echo "asset refused (target): $to"; continue; fi
             mkdir -p "$(dirname "$to")"
             if [ "$px" -gt 0 ] && [[ "$to" != *.svg ]]; then
+              # -E -P, not -I: -I also hides the --user site where Pillow was just installed (owner, 2026-12-03, site#21).
               python3 -c 'import PIL' 2>/dev/null || python3 -m pip install -q --user pillow >/dev/null
-              python3 -I -c 'import sys; from PIL import Image; i=Image.open(sys.argv[1]); n=int(sys.argv[3]); i.thumbnail((n, n), Image.LANCZOS); i.save(sys.argv[2], optimize=True)' "$src" "$to" "$px"
+              python3 -E -P -c 'import sys; from PIL import Image; i=Image.open(sys.argv[1]); n=int(sys.argv[3]); i.thumbnail((n, n), Image.LANCZOS); i.save(sys.argv[2], optimize=True)' "$src" "$to" "$px"
             else cp "$src" "$to"; fi
             echo "$to" >> /tmp/agent/assets.txt; echo "asset copied: $from -> $to (px $px; 0 = as is)"
           done
