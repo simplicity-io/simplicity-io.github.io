@@ -992,11 +992,34 @@ jobs:
           private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ format('{0},studio-handbook-github', github.event.repository.name) }}
-      - uses: actions/checkout@v4
+      # A queued duplicate (owner, 2026-12-04, ACC#44: three play:notes adds queued three runs; the last one replaced
+      # the notes the owner had already ticked). The run before this one removed play:notes when it posted, so skip
+      # when the label is gone, or when the newest notes comment is already ticked.
+      - name: Skip a queued duplicate
+        id: dup
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          N: ${{ github.event.issue.number }}
+        run: |
+          mkdir -p /tmp/agent
+          if ! gh api "repos/$GITHUB_REPOSITORY/issues/$N/labels" --jq '.[].name' | grep -qx play:notes; then
+            echo "play:notes is gone: an earlier run already posted notes"; echo skip=1 >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/issues/$N/comments?per_page=100" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- agents:promote ")) | .body' > /tmp/agent/drafts.txt
+          # Ticked but not yet promoted: the owner already chose these notes (a promoted one carries agents:promoted).
+          if awk '/^<!-- agents:promote /{t=0;p=0} /^- \[[xX]\] OK: /{t=1} /<!-- agents:promoted/{p=1} END{exit !(t && !p)}' /tmp/agent/drafts.txt; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$N/labels/play%3Anotes" >/dev/null || true
+            echo "the newest notes comment is ticked: nothing to rewrite"; echo skip=1 >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.dup.outputs.skip != '1'
+        uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - uses: actions/checkout@v4
+      - if: steps.dup.outputs.skip != '1'
+        uses: actions/checkout@v4
         with: { repository: simplicity-io/studio-handbook-github, ref: main, path: .handbook, token: "${{ steps.app.outputs.token }}" }
       - name: Read Play tracks (fixed script; the only step with the key)
+        if: steps.dup.outputs.skip != '1'
         env:
           PKG: ${{ inputs.app-package }}
           PLAY_RELEASE_SA_JSON: ${{ secrets.PLAY_RELEASE_SA_JSON }}
@@ -1013,6 +1036,7 @@ jobs:
           pip install -q google-auth requests
           python3 .handbook/scripts/play-tracks.py "$PKG" > /tmp/agent/play.json
       - name: Prepare
+        if: steps.dup.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           N: ${{ github.event.issue.number }}
@@ -1041,8 +1065,10 @@ jobs:
             echo; echo "The owner's comments on this issue, newest last, with the DELL local agent's notes text that carries them out (if they wrote or changed notes, use their wording; a DELL comment giving the notes text per the owner wins over your own draft):"
             gh issue view "$N" --json comments --jq '[.comments[] | select(.author.login == env.GITHUB_REPOSITORY_OWNER and ((.body | startswith("<!--") | not) or (.body | startswith("<!-- agent:local -->"))))] | .[-6:][] | "---\n" + .body'; } > /tmp/agent/notes-in.md
           cat /tmp/agent/notes-in.md
-      - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
+      - if: steps.dup.outputs.skip != '1'
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
       - name: Write notes (model, no Play key)
+        if: steps.dup.outputs.skip != '1'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -1052,6 +1078,7 @@ jobs:
           json_from_result /tmp/agent/out.json > /tmp/agent/notes.json
           cat /tmp/agent/notes.json
       - name: Post the tick-to-promote comment
+        if: steps.dup.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           N: ${{ github.event.issue.number }}
