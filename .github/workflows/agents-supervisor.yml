@@ -1036,8 +1036,10 @@ jobs:
             grep -q production <<<"$to" && echo "This includes production: do step 4."
             echo; echo "Open bug issues:"
             gh issue list --state open --label kind:bug --json number,title --jq '.[] | "- #\(.number) \(.title)"'
-            echo; echo "The owner's comments on this issue, newest last (if they wrote or changed notes, use their wording):"
-            gh issue view "$N" --json comments --jq '[.comments[] | select(.author.login == env.GITHUB_REPOSITORY_OWNER and (.body | startswith("<!--") | not))] | .[-5:][] | "---\n" + .body'; } > /tmp/agent/notes-in.md
+            echo; echo "The newest earlier notes draft (an owner comment like 'merge the last three' or 'move 1st to last' refers to it):"
+            gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- agents:promote"))] | last // empty | .body'
+            echo; echo "The owner's comments on this issue, newest last, with the DELL local agent's notes text that carries them out (if they wrote or changed notes, use their wording; a DELL comment giving the notes text per the owner wins over your own draft):"
+            gh issue view "$N" --json comments --jq '[.comments[] | select(.author.login == env.GITHUB_REPOSITORY_OWNER and ((.body | startswith("<!--") | not) or (.body | startswith("<!-- agent:local -->"))))] | .[-6:][] | "---\n" + .body'; } > /tmp/agent/notes-in.md
           cat /tmp/agent/notes-in.md
       - run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
       - name: Write notes (model, no Play key)
