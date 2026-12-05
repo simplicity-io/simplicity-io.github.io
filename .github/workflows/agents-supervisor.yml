@@ -43,7 +43,8 @@ jobs:
         contains(github.event.issue.labels.*.name, 'agents:retry')))))) || (
       github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
       github.event.sender.login == github.repository_owner && !contains(github.event.comment.body, '<!-- agent:') &&
-      contains(github.event.issue.labels.*.name, 'state:awaiting-owner') && !contains(github.event.issue.labels.*.name, 'agent:policy')) || (
+      contains(github.event.issue.labels.*.name, 'state:awaiting-owner') && !contains(github.event.issue.labels.*.name, 'agent:policy') &&
+      !contains(github.event.issue.labels.*.name, 'play:tick')) || (
       github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
       github.event.issue.state == 'open' && github.event.sender.login == github.repository_owner &&
       !contains(github.event.comment.body, '<!-- agent') && !contains(github.event.issue.labels.*.name, 'state:awaiting-owner') &&
@@ -115,6 +116,7 @@ jobs:
           ACTION: ${{ (github.event.action == 'edited' || github.event_name == 'issue_comment') && 'labeled' || github.event.action }}   # a ticked decision or a typed answer = owner go
           ROLES: ${{ inputs.roles }}
           OPENER: ${{ github.event.issue.user.login }}
+          SENDER: ${{ github.event.sender.login }}
           WIDE_TOKEN: ${{ steps.wide.outputs.token }}
         run: |
           source "$H/.agents/lib.sh"
@@ -126,6 +128,10 @@ jobs:
           if [ "$action" = assign ] && ! tr ',' '\n' <<<"$ROLES" | grep -qx "$role"; then
             action=ask; jq --arg r "$role" '.question = "The plan needs the \($r) role, which this repo does not have yet. How to go on?" | .options = ["A Change the task","B Close it"]' $d > /tmp/agent/d2.json && d=/tmp/agent/d2.json
           fi
+          # The opener guards below ask once. The owner's tick or typed answer (ACTION=labeled) is the go and is not asked
+          # again (owner, 2026-12-05, MMI#66: ticking "Yes, write the release notes" re-posted the same card).
+          # Only the owner's own act counts (an agents:retry relabel by the App does not).
+          [ "$ACTION" = labeled ] && [ "$SENDER" = "$GITHUB_REPOSITORY_OWNER" ] && OPENER=$GITHUB_REPOSITORY_OWNER
           # "local" (DELL work: device, signing, upload, Play track, console) only on the owner's own request
           # (owner, 2026-11-26, androidlinuxterminal#52); anything else asks first.
           if [ "$action" = local ] && [ "$OPENER" != "$GITHUB_REPOSITORY_OWNER" ]; then
@@ -916,6 +922,7 @@ jobs:
           PY
           if [ -z "$PLAY_RELEASE_SA_JSON" ]; then
             gh issue comment "$N" --body "👔 **Supervisor:** the \`play-release\` key is not set up in this repo yet, so the DELL local agent promotes $code to $to as before."
+            gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             exit 0
           fi
           pip install -q google-auth requests
@@ -923,6 +930,7 @@ jobs:
             { printf '%s\n\n' "$BODY"; echo "> ✅ Promoted by the Supervisor: $out <!-- agents:promoted -->"; } > /tmp/agent/new.md
             gh api -X PATCH "repos/$GH_REPO/issues/comments/$CID" -F body=@/tmp/agent/new.md >/dev/null
             gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above)."
+            gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             [ "$final" = 1 ] && gh issue close "$N" --comment "All requested tracks are done." || true
           else
             printf '%s\n' "$out" | tail -3
@@ -1100,8 +1108,16 @@ jobs:
             if grep -q production <<<"$to"; then echo "- [ ] OK: no blocking issue; promote $code to production with these notes"
             else echo "- [ ] OK: promote $code to $tracks with these notes"; fi
             echo; echo "Tick to promote from GitHub. To change the notes, reply with your text and re-add \`play:notes\`, or edit this comment before ticking."; } > /tmp/agent/c.md
+          # Older unticked cards are superseded, so only the newest can be ticked (owner, 2026-12-05, MMI#66).
+          for c in $(gh api "repos/$GITHUB_REPOSITORY/issues/$N/comments" --paginate \
+              --jq '.[] | select((.body | startswith("<!-- agents:promote ")) and (.body | contains("<!-- agents:promoted") | not)) | .id'); do
+            gh api "repos/$GITHUB_REPOSITORY/issues/comments/$c" --jq .body \
+              | sed -E 's/^- \[ \] OK: (.*)$/- ~~OK: \1~~ (superseded by newer notes below)/' > /tmp/agent/old.md
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$c" -F body=@/tmp/agent/old.md >/dev/null || true
+          done
           gh issue comment "$N" -F /tmp/agent/c.md
-          gh issue edit "$N" --remove-label play:notes >/dev/null || true
+          gh label create play:tick --color FBCA04 --description "Release notes posted, waiting for the owner's tick" >/dev/null 2>&1 || true
+          gh issue edit "$N" --remove-label play:notes --add-label play:tick >/dev/null || true
           set_state "$N" awaiting-owner
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
       # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
@@ -1320,6 +1336,42 @@ jobs:
           gh issue edit "$N" --add-label "$([ -n "$pr" ] && echo state:changes-requested || echo state:ready-to-work)" >/dev/null   # App token: starts the role
   # A notes request posted by the DELL (owner login) starts the notes job even if its label step failed
   # (owner, 2026-11-29: ACC#54 had the marker but no play:notes, as the label didn't exist in that repo yet).
+  # A reply to the release notes (owner, 2026-12-05, MMI#66: "Keep 2nd row" got three decision cards and two
+  # answers, and no new notes). While a notes card waits for the tick (play:tick), the owner's plain comment is a
+  # change to the notes: re-add play:notes, and the notes job rewrites them in the owner's words (it reads the
+  # owner's comments and the last draft). Triage and local-note stay out, so one comment gets one answer.
+  notes-reply:
+    if: >-
+      vars.AGENTS_ENABLED != 'false' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request &&
+      github.event.issue.state == 'open' &&
+      github.event.sender.login == github.repository_owner && github.event.comment.user.login == github.repository_owner &&
+      !startsWith(github.event.comment.body, '<!--') && !startsWith(github.event.comment.body, '📜') &&
+      !startsWith(github.event.comment.body, '🤖') && !startsWith(github.event.comment.body, '👔') &&
+      !startsWith(github.event.comment.body, '—') &&
+      contains(github.event.issue.labels.*.name, 'kind:release') && contains(github.event.issue.labels.*.name, 'play:tick') &&
+      !contains(github.event.issue.labels.*.name, 'play:notes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          N: ${{ github.event.issue.number }}
+          CID: ${{ github.event.comment.id }}
+        run: |
+          gh api -X POST "repos/$GH_REPO/issues/comments/$CID/reactions" -f content=eyes >/dev/null || true
+          gh issue comment "$N" --body "<!-- supervisor:notes-reply $CID -->
+          👔 **Supervisor** (on your comment): rewriting the release notes with your change; the new notes follow here for your tick."
+          gh issue edit "$N" --add-label play:notes   # App token: this label starts the notes job
+
   notes-marker:
     if: >-
       vars.AGENTS_ENABLED != 'false' &&
@@ -1461,7 +1513,8 @@ jobs:
       !contains(github.event.comment.body, '<!-- agent') && !contains(github.event.comment.body, '<!-- supervisor') &&
       !startsWith(github.event.comment.body, '📜') && !startsWith(github.event.comment.body, '🤖') &&
       !startsWith(github.event.comment.body, '👔') && !startsWith(github.event.comment.body, '**Local') &&
-      (contains(github.event.issue.labels.*.name, 'needs:local') || contains(github.event.issue.labels.*.name, 'needs:console'))
+      (contains(github.event.issue.labels.*.name, 'needs:local') || contains(github.event.issue.labels.*.name, 'needs:console')) &&
+      !contains(github.event.issue.labels.*.name, 'play:tick')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency: issue-${{ github.event.issue.number }}
