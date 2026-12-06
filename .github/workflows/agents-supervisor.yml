@@ -404,9 +404,23 @@ jobs:
           grep -qx 'owner:decision' <<<"$labels" && { auto=0; why="owner decision on the issue"; }
           grep -qE "$SENSITIVE" <<<"$files" && { auto=0; why="touches rules, decisions or build settings"; }
           # News pages on the site (owner, 2026-12-01; ACC CLAUDE.md "News page"): the owner approves every News update.
-          [ "$GITHUB_REPOSITORY" != simplicity-io/simplicity-io.github.io ] || ! grep -qE '(^|/)news/' <<<"$files" || { auto=0; why="changes a News page: the owner approves News"; }
+          # Only a change to the News text counts (owner, 2026-12-06): a rebuild that touches only the page frame
+          # (head, navigation, footer) is not a News update.
+          rebuild=0
+          if [ "$GITHUB_REPOSITORY" = simplicity-io/simplicity-io.github.io ]; then
+            refs=$(gh pr view "$PR" --json baseRefOid,headRefOid --jq '.baseRefOid + " " + .headRefOid'); base=${refs% *}; head=${refs#* }
+            news_text() { gh api "repos/$GITHUB_REPOSITORY/contents/$1?ref=$2" --jq .content 2>/dev/null | base64 -d 2>/dev/null \
+              | sed -n '/<main/,/<\/main>/p' | sed 's/<[^>]*>//g' | tr -s ' \t\n' ' '; }
+            for f in $(grep -E '(^|/)news/' <<<"$files" || true); do
+              a=$(news_text "$f" "$base"); b=$(news_text "$f" "$head")   # empty = added, deleted or not fetched: counts as a change
+              [ -n "$a" ] && [ "$a" = "$b" ] || { auto=0; why="changes the News text: the owner approves News"; }
+            done
+            # Rankings rebuilds (owner, 2026-12-06): generated pages, merged by the Supervisor unless the results are
+            # very controversial (the review then says "low"), so their size alone does not stop the merge.
+            grep -qE '(^|/)rankings/' <<<"$files" && ! grep -qvE '\.html$|^sitemap\.xml$' <<<"$files" && rebuild=1
+          fi
           size=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
-          [ "$size" -le 300 ] || { auto=0; why="large diff ($size lines)"; }
+          [ "$size" -le 300 ] || [ "$rebuild" = 1 ] || { auto=0; why="large diff ($size lines)"; }
           [ "$rounds" -lt 2 ] || { auto=0; why="needed $rounds fix rounds"; }
           [ "${SCREENS_LOCAL:-}" != 1 ] || { auto=0; why="screenshots by the DELL local agent first"; }
           if [ "$verdict" = pass ]; then
