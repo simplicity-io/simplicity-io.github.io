@@ -367,6 +367,7 @@ jobs:
           AUTO_MERGE: ${{ vars.AUTO_MERGE }}
           SENSITIVE: ${{ inputs.sensitive }}
           METHOD: ${{ inputs.merge-method }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           source "$H/.agents/lib.sh"
           v=/tmp/agent/verdict.json
@@ -423,6 +424,11 @@ jobs:
           [ "$size" -le 300 ] || [ "$rebuild" = 1 ] || { auto=0; why="large diff ($size lines)"; }
           [ "$rounds" -lt 2 ] || { auto=0; why="needed $rounds fix rounds"; }
           [ "${SCREENS_LOCAL:-}" != 1 ] || { auto=0; why="screenshots by the DELL local agent first"; }
+          # Apps below 2.0.0 (owner, 2026-12-09; rules/STUDIO.md "App repos below 2.0.0 push to main"): the owner merges
+          # nothing; phase 1 merges every passing agent PR at once (the no-PR flow follows). An owner decision still waits.
+          major=$(grep -hoE "versionName[ =]+['\"][0-9]+" app/build.gradle app/build.gradle.kts 2>/dev/null | head -1 | grep -oE '[0-9]+$' || true)
+          if [[ "$HEAD_REF" == agent/issue-* ]] && [ -n "$major" ] && [ "$major" -lt 2 ] && [ "$AUTO_MERGE" != false ] \
+             && ! grep -qx 'owner:decision' <<<"$labels"; then auto=1; why=""; fi
           if [ "$verdict" = pass ]; then
             { echo "<!-- supervisor:pass -->"; echo "👔 **Supervisor review: pass**"; jq -r '.summary[] | "- " + .' $v
               jq -e '(.notes // []) | length > 0' $v >/dev/null && { echo; echo "Notes (non-blocking):"; jq -r '.notes[] | "- " + .' $v; }; } > /tmp/agent/c.md
