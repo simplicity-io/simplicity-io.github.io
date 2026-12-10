@@ -130,7 +130,7 @@ jobs:
           app-id: ${{ vars.AGENTS_APP_ID }}
           private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: AICapabilityCheck,MainlineModuleInfo,AndroidLinuxTerminal,UltimatePlatformInspector
+          repositories: AICapabilityCheck,MainlineModuleInfo,AndroidLinuxTerminal,UltimatePlatformInspector,SlowShutter
           permission-contents: read
       - name: Site build
         if: env.SKIP != '1' && github.repository == 'simplicity-io/simplicity-io.github.io' && inputs.role == 'writer'
