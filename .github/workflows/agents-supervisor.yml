@@ -171,7 +171,7 @@ jobs:
                   gh issue view "$N" --json body --jq .body | head -c 20000; } > /tmp/agent/p.md
                 if [ "simplicity-io/$repo" = "$GITHUB_REPOSITORY" ]; then tok=$GH_TOKEN; else tok=$WIDE_TOKEN; fi
                 url=$(GH_TOKEN=$tok gh issue create -R "simplicity-io/$repo" --title "$title" -F /tmp/agent/p.md) && opened=1 \
-                  && echo "- [ ] $url" >> /tmp/agent/c.md || echo "- ⚠️ \`$repo\`: issue could not be opened" >> /tmp/agent/c.md
+                  && echo "- ⬜ $url" >> /tmp/agent/c.md || echo "- ⚠️ \`$repo\`: issue could not be opened" >> /tmp/agent/c.md
               done
               # One part = forwarded (owner, 2026-11-28): this issue is closed with the link; the work goes on there.
               if [ "$opened" = 1 ] && [ "$(jq '.parts | length' $d)" = 1 ]; then
@@ -378,7 +378,7 @@ jobs:
             title=$(gh pr view "$PR" --json title --jq .title)
             kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
             { echo "Screenshots for #$PR ($title), before merge, at $(git rev-parse --short HEAD). Issue #$N."; echo
-              jq -r '.[] | "- [ ] " + .name + " (" + ([(if .night then "dark" else "light" end), (.locale // "en-US"), (if .tablet then "tablet" else "phone" end)] | join(", ")) + ")" + (if (.how // "") != "" then ": " + .how else "" end)' /tmp/agent/screens.json
+              jq -r '.[] | "- ⬜ " + .name + " (" + ([(if .night then "dark" else "light" end), (.locale // "en-US"), (if .tablet then "tablet" else "phone" end)] | join(", ")) + ")" + (if (.how // "") != "" then ": " + .how else "" end)' /tmp/agent/screens.json
               echo; echo "For the DELL local agent (.handbook .agents/prompts/local-agent.md): build the PR branch \`${{ github.head_ref }}\` (debug),"
               echo "take each screenshot on lab AVDs or phones, look at it before posting (right screen, loaded, asked state),"
               echo "put the PNGs on agent-screens \`pr-$PR/local/\` and post them as one comment on #$PR with one line each."
@@ -618,7 +618,7 @@ jobs:
             kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
             { echo "Asked by the owner on #$PR ($title), before merge, at $(git rev-parse --short HEAD). Issue #$N."; echo
               echo "The owner's words:"; printf '%s\n' "$COMMENT" | sed 's/^/> /'; echo
-              sed 's/^- needs:local: */- [ ] /' /tmp/agent/local.txt; echo
+              sed 's/^- needs:local: */- ⬜ /' /tmp/agent/local.txt; echo
               echo "For the DELL local agent (.handbook .agents/prompts/local-agent.md): build the PR branch \`$HEAD_REF\`"
               echo "(debug), do each item on lab AVDs or phones, put screenshots on agent-screens \`pr-$PR/local/\`, and"
               echo "post the results as one comment on #$PR (one line per item: what, where, device, Android version,"
@@ -705,7 +705,7 @@ jobs:
           set_state "$N" done
           mkdir -p /tmp/agent
           kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
-          gh pr view "$PR" --json body --jq .body | sed -n 's/^- needs:local: */- [ ] /p' > /tmp/agent/local.md
+          gh pr view "$PR" --json body --jq .body | sed -n 's/^- needs:local: */- ⬜ /p' > /tmp/agent/local.md
           # Already checked before the merge (a "Local checks (before merge)" issue for this PR): no second hand-off.
           before=$(gh issue list --state all --label needs:local --search "\"Local checks (before merge)\" in:title \"#$PR\" in:body" --json number --jq '[.[].number] | map("#" + tostring) | join(", ")')
           if [ -n "$before" ]; then
@@ -818,8 +818,8 @@ jobs:
           grep -q '^- \[[xX]\] Then promote to alpha and beta' <<<"$BODY" && track="$track, then alpha and beta"
           grep -q '^- \[[xX]\] Then promote to production' <<<"$BODY" && track="$track, then production"
           { echo "Release request from the owner (ticked in #$pr): \`$version\`, merge commit ${sha:0:7}."; echo
-            echo "- [ ] Track: $track"
-            [ -z "$loc" ] || echo "- [ ] First finish the local checks in #$loc"
+            echo "- ⬜ Track: $track"
+            [ -z "$loc" ] || echo "- ⬜ First finish the local checks in #$loc"
             echo; echo "For the DELL local agent (.handbook .agents/prompts/local-agent.md): build main at ${sha:0:7} or later,"
             echo "follow the studio rules \"Play releases\" (sign late, install and launch the release build, \`fastlane internal\`)."
             echo "Alpha and beta: release notes go to the owner first. Production: blocking-issue check and release notes"
