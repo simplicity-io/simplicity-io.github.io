@@ -190,6 +190,9 @@ jobs:
               gh issue comment "$N" -F /tmp/agent/c.md
               gh label create play:notes --color FBCA04 --description "Supervisor writes release notes" >/dev/null 2>&1 || true
               gh issue edit "$N" --add-label kind:release
+              # Off, then on (owner, 2026-12-17, MMI#67): the DELL may add play:notes before kind:release exists;
+              # the notes job then skips, and adding a label already on the issue sends no new event.
+              gh issue edit "$N" --remove-label play:notes >/dev/null 2>&1 || true
               gh issue edit "$N" --add-label play:notes   # App token: this label starts the notes job
               set_state "$N" ready-to-work ;;
             local)
