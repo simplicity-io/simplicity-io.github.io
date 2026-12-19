@@ -1004,9 +1004,14 @@ jobs:
   # the newest `<!-- agents:notes-request from=<track> to=<tracks> final=<0|1> -->` comment. A fixed script reads
   # the tracks with the play-release key; the model writes the notes without the key; the job posts the
   # tick-to-promote comment that the `promote` job above acts on.
+  # Either label may land second (owner, 2026-12-19, ACC#77: the DELL added play:notes before kind:release, and
+  # the job skipped), so kind:release arriving while play:notes is on starts it too. A second run waits in the
+  # concurrency group and skips at the duplicate check (play:notes is gone once notes are posted).
   notes:
     if: >-
-      github.event_name == 'issues' && github.event.action == 'labeled' && github.event.label.name == 'play:notes' &&
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      (github.event.label.name == 'play:notes' ||
+       (github.event.label.name == 'kind:release' && contains(github.event.issue.labels.*.name, 'play:notes'))) &&
       contains(github.event.issue.labels.*.name, 'kind:release') &&
       (github.event.sender.login == github.repository_owner || github.event.sender.login == 'simplicity-agents[bot]')
     concurrency:
@@ -1363,6 +1368,7 @@ jobs:
   # answers, and no new notes). While a notes card waits for the tick (play:tick), the owner's plain comment is a
   # change to the notes: re-add play:notes, and the notes job rewrites them in the owner's words (it reads the
   # owner's comments and the last draft). Triage and local-note stay out, so one comment gets one answer.
+  # A short stop comment ("closing", "cancel", "I'll promote myself") closes the issue instead.
   notes-reply:
     if: >-
       vars.AGENTS_ENABLED != 'false' &&
@@ -1389,8 +1395,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
           N: ${{ github.event.issue.number }}
           CID: ${{ github.event.comment.id }}
+          BODY: ${{ github.event.comment.body }}
         run: |
           gh api -X POST "repos/$GH_REPO/issues/comments/$CID/reactions" -f content=eyes >/dev/null || true
+          # A short stop comment closes the request instead (owner, 2026-12-19, MMI#69: "This time I promote myself.
+          # Closing." got rewritten notes). Up to 100 characters, so a longer change to the notes that says "stop"
+          # is still a change.
+          if [ "${#BODY}" -le 100 ] && printf '%s' "$BODY" | grep -Eiq '\b(close|closing|cancel|abort)\b|(promote|do) (it |this )?myself|關閉|取消|不用了|我自己'; then
+            gh issue comment "$N" --body "<!-- supervisor:notes-reply $CID -->
+          👔 **Supervisor** (on your comment): closing this request; nothing gets promoted from it. Reopen it to start again."
+            gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
+            gh issue close "$N" --reason "not planned"
+            exit 0
+          fi
           gh issue comment "$N" --body "<!-- supervisor:notes-reply $CID -->
           👔 **Supervisor** (on your comment): rewriting the release notes with your change; the new notes follow here for your tick."
           gh issue edit "$N" --add-label play:notes   # App token: this label starts the notes job
