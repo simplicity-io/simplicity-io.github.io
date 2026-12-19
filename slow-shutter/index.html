@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SlowShutter: film-camera simulator for Android</title>
-  <meta name="description" content="SlowShutter is a film-camera simulator for Android: load a roll, shoot, and develop in the darkroom. Available on Google Play.">
+  <title>SlowShutter: film camera simulator and darkroom for Android</title>
+  <meta name="description" content="Film camera simulator for Android: shoot a roll, wait for the lab or develop it in the darkroom. Free with ads on Google Play.">
   <meta name="theme-color" content="#2B2D30">
   <link rel="canonical" href="https://simplicity-io.github.io/slow-shutter/">
   <link rel="icon" type="image/png" sizes="192x192" href="../icon-slow-shutter.png?v=20261216">
@@ -12,17 +12,17 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simplicity.IO">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="SlowShutter: film-camera simulator for Android">
-  <meta property="og:description" content="Load a roll, shoot, and develop in the darkroom. Some light is worth the wait. Available on Google Play.">
-  <meta property="og:image" content="https://simplicity-io.github.io/icon-slow-shutter.png">
-  <meta property="og:image:width" content="192">
-  <meta property="og:image:height" content="192">
-  <meta property="og:image:alt" content="SlowShutter app icon.">
+  <meta property="og:title" content="SlowShutter: film camera simulator and darkroom for Android">
+  <meta property="og:description" content="Film camera simulator for Android: shoot a roll, wait for the lab or develop it in the darkroom. Free with ads on Google Play.">
+  <meta property="og:image" content="https://simplicity-io.github.io/og-sls.jpg">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="500">
+  <meta property="og:image:alt" content="SlowShutter feature graphic: a film camera back and a darkroom scene.">
   <meta property="og:url" content="https://simplicity-io.github.io/slow-shutter/">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="SlowShutter: film-camera simulator for Android">
-  <meta name="twitter:description" content="Load a roll, shoot, and develop in the darkroom. Some light is worth the wait. Available on Google Play.">
-  <meta name="twitter:image" content="https://simplicity-io.github.io/icon-slow-shutter.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="SlowShutter: film camera simulator and darkroom for Android">
+  <meta name="twitter:description" content="Film camera simulator for Android: shoot a roll, wait for the lab or develop it in the darkroom. Free with ads on Google Play.">
+  <meta name="twitter:image" content="https://simplicity-io.github.io/og-sls.jpg">
   <link rel="stylesheet" href="../style.css?v=20261030">
   <style>
     /* SlowShutter "Graphite & Silver" tokens (handbook assets/slow-shutter/brand/tokens.json) */
@@ -37,13 +37,20 @@
       {
         "@type": "SoftwareApplication",
         "name": "SlowShutter",
-        "applicationCategory": "UtilitiesApplication",
+        "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Android",
         "description": "SlowShutter is a film-camera simulator for Android: load a roll, shoot, and develop in the darkroom. Available on Google Play.",
+        "softwareVersion": "0.5.7",
         "url": "https://simplicity-io.github.io/slow-shutter/",
         "downloadUrl": "https://play.google.com/store/apps/details?id=io.simplicity.slowshutter",
-        "image": "https://simplicity-io.github.io/icon-slow-shutter.png",
-        "screenshot": "https://simplicity-io.github.io/shots/slow-shutter/01-home.png",
+        "image": "https://simplicity-io.github.io/icon-slow-shutter-512.png",
+        "screenshot": [
+          "https://simplicity-io.github.io/shots/slow-shutter/01-home.png",
+          "https://simplicity-io.github.io/shots/slow-shutter/02-load-film.png",
+          "https://simplicity-io.github.io/shots/slow-shutter/05-darkroom.png",
+          "https://simplicity-io.github.io/shots/slow-shutter/06-lesson.png",
+          "https://simplicity-io.github.io/shots/slow-shutter/07-prints.png"
+        ],
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "publisher": { "@type": "Organization", "name": "Simplicity.IO", "url": "https://simplicity-io.github.io/", "email": "simplicity.io.dev@outlook.com" }
       },
@@ -78,13 +85,13 @@
       <li>About 80% simulator, 20% game</li>
     </ul>
 
-    <h2>What it does</h2>
+    <h2>A film camera simulator, not a filter</h2>
     <ul class="features">
       <li>Load a roll of film and shoot with a simulated camera.</li>
       <li>Develop your photos in a darkroom scene.</li>
       <li>Short lessons on how film photography works.</li>
     </ul>
-    <p class="lead">SlowShutter is not a photo filter or editor. The details on this page match version 0.4.10.</p>
+    <p class="lead">SlowShutter is not a photo filter or editor. It is now on Google Play (production). The details on this page match version 0.5.7.</p>
 
     <h2>What it simulates</h2>
     <p class="lead">Each photo is worked out from how you took it. The phone's camera supplies the scene; the rest is calculated. It's a simplified model, not a lab instrument.</p>
@@ -101,12 +108,22 @@
 
     <h2>Screenshots</h2>
     <div class="shots">
-      <img src="../shots/slow-shutter/01-home.png" width="540" height="960" loading="lazy" alt="SlowShutter home screen.">
-      <img src="../shots/slow-shutter/02-load-film.png" width="540" height="960" loading="lazy" alt="Loading a roll of film.">
-      <img src="../shots/slow-shutter/05-darkroom.png" width="540" height="960" loading="lazy" alt="The darkroom scene for developing photos.">
-      <img src="../shots/slow-shutter/06-lesson.png" width="540" height="960" loading="lazy" alt="A short photography lesson.">
-      <img src="../shots/slow-shutter/07-prints.png" width="540" height="1113" loading="lazy" alt="A developed roll of slide film: eight prints taken with SlowShutter.">
+      <img src="../shots/slow-shutter/01-home.png" width="540" height="960" loading="lazy" alt="Film camera simulator home screen.">
+      <img src="../shots/slow-shutter/02-load-film.png" width="540" height="960" loading="lazy" alt="Loading a roll of film into the film camera.">
+      <img src="../shots/slow-shutter/05-darkroom.png" width="540" height="960" loading="lazy" alt="Developing film in the darkroom.">
+      <img src="../shots/slow-shutter/06-lesson.png" width="540" height="960" loading="lazy" alt="Film photography lesson in the app.">
+      <img src="../shots/slow-shutter/07-prints.png" width="540" height="1113" loading="lazy" alt="Developed slide film prints from the film camera simulator.">
     </div>
+
+    <h2>Questions</h2>
+    <dl class="faq">
+      <dt>Is it a filter app?</dt>
+      <dd>No. SlowShutter is a film camera simulator. It is not a photo filter or editor.</dd>
+      <dt>Does changing the phone's clock speed up developing?</dt>
+      <dd>No. The lab takes real time, and changing the phone's clock does not hurry it.</dd>
+      <dt>Is it free?</dt>
+      <dd>Free with ads. SlowShutter is free to download on Google Play.</dd>
+    </dl>
 
     <h2>Privacy</h2>
     <p class="lead">Read the <a href="../privacy/">Simplicity.IO privacy policy</a>, which covers all our apps.</p>
