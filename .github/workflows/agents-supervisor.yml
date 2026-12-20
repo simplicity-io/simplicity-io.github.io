@@ -1099,7 +1099,17 @@ jobs:
             echo; echo "The newest earlier notes draft (an owner comment like 'merge the last three' or 'move 1st to last' refers to it):"
             gh issue view "$N" --json comments --jq '[.comments[] | select(.body | startswith("<!-- agents:promote"))] | last // empty | .body'
             echo; echo "The owner's comments on this issue, newest last, with the DELL local agent's notes text that carries them out (if they wrote or changed notes, use their wording; a DELL comment giving the notes text per the owner wins over your own draft):"
-            gh issue view "$N" --json comments --jq '[.comments[] | select(.author.login == env.GITHUB_REPOSITORY_OWNER and ((.body | startswith("<!--") | not) or (.body | startswith("<!-- agent:local -->"))))] | .[-6:][] | "---\n" + .body'; } > /tmp/agent/notes-in.md
+            gh issue view "$N" --json comments --jq '[.comments[] | select(.author.login == env.GITHUB_REPOSITORY_OWNER and ((.body | startswith("<!--") | not) or (.body | startswith("<!-- agent:local -->"))))] | .[-6:][] | "---\n" + .body'
+            # Notes of earlier releases (owner, 2026-12-20, SLS#18: "Reuse 5.7.0 rel note" was called unclear, as the
+            # job saw only this issue). The newest promoted card of each of the last 5 other kind:release issues.
+            echo; echo "Notes of earlier releases, newest first (an owner comment like 'reuse 0.5.7 notes' or 'same as 62' names one of these; then use its notes word for word):"
+            for i in $(gh issue list --state all --label kind:release --limit 6 --json number --jq ".[].number | select(. != $N)" | head -5); do
+              gh api "repos/$GITHUB_REPOSITORY/issues/$i/comments?per_page=100" --paginate \
+                --jq '[.[] | select(.body | startswith("<!-- agents:promote ")) | select(.body | contains("<!-- agents:promoted"))] | last // empty | .body' > /tmp/agent/prev.md || true
+              [ -s /tmp/agent/prev.md ] || continue
+              echo "--- #$i $(gh issue view "$i" --json title --jq .title)"
+              sed -E '/^- \[[ xX]\] /,$d' /tmp/agent/prev.md
+            done; } > /tmp/agent/notes-in.md
           cat /tmp/agent/notes-in.md
       - if: steps.dup.outputs.skip != '1'
         run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_VERSION"
