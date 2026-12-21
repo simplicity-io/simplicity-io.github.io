@@ -1093,7 +1093,7 @@ jobs:
           { echo "Promote versionCode $code ($name) from $from to $to."
             echo "On $first now: versionCode $base."
             echo "Listing languages: $(jq -r '.languages | join(", ")' /tmp/agent/play.json)"
-            grep -q production <<<"$to" && echo "This includes production: do step 4."
+            grep -q production <<<"$to" && echo "This includes production: do steps 4 and 5."
             echo; echo "Open bug issues:"
             gh issue list --state open --label kind:bug --json number,title --jq '.[] | "- #\(.number) \(.title)"'
             echo; echo "The newest earlier notes draft (an owner comment like 'merge the last three' or 'move 1st to last' refers to it):"
@@ -1137,6 +1137,10 @@ jobs:
             echo
             if grep -q production <<<"$to"; then
               echo "**Blocking-issue check:**"; jq -r 'if (.blocking // []) == [] then "- none found" else .blocking[] | "- " + . end' /tmp/agent/notes.json; echo
+              # Language tiers heads-up (owner, 2026-12-21): never blocking; gone once nothing is missing.
+              if jq -e '(.languages // []) | length > 0' /tmp/agent/notes.json >/dev/null; then
+                echo "**Languages (heads-up, not blocking):**"; jq -r '.languages[] | "- " + .' /tmp/agent/notes.json; echo
+              fi
             fi
             for l in $langs; do
               t=$(jq -r --arg l "$l" '.notes[$l] // empty' /tmp/agent/notes.json); [ -n "$t" ] || continue
