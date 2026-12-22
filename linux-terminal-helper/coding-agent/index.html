@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to run Claude Code on an Android phone, without root</title>
+  <meta name="description" content="Run the Claude Code coding agent in the Linux Terminal built into Android. What you need, the commands, fixes for common errors, and how to remove it.">
+  <meta name="theme-color" content="#3a5f87">
+  <link rel="canonical" href="https://simplicity-io.github.io/linux-terminal-helper/coding-agent/">
+  <link rel="icon" type="image/png" sizes="192x192" href="../../icon-lth.png?v=20261030">
+  <link rel="apple-touch-icon" href="../../icon-lth.png?v=20261030">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Simplicity.IO">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="How to run Claude Code on an Android phone, without root">
+  <meta property="og:description" content="Run the Claude Code coding agent in the Linux Terminal built into Android. What you need, the commands, fixes for common errors, and how to remove it.">
+  <meta property="og:image" content="https://simplicity-io.github.io/og-lth.jpg">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="500">
+  <meta property="og:url" content="https://simplicity-io.github.io/linux-terminal-helper/coding-agent/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="How to run Claude Code on an Android phone, without root">
+  <meta name="twitter:description" content="Run the Claude Code coding agent in the Linux Terminal built into Android. What you need, the commands, fixes for common errors, and how to remove it.">
+  <meta name="twitter:image" content="https://simplicity-io.github.io/og-lth.jpg">
+  <link rel="stylesheet" href="../../style.css?v=20261030">
+  <style>
+    .cmd { overflow-x: auto; margin: .5rem 0 0; padding: .6rem .8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font: .9rem/1.5 var(--mono); }
+    .cmd code { font: inherit; }
+    .prose { max-width: 46rem; }
+    .steps li { scroll-margin-top: 1rem; }
+  </style>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "HowTo",
+      "name": "How to run Claude Code on an Android phone",
+      "description": "Run the Claude Code coding agent in the Linux Terminal built into Android. What you need, the commands, fixes for common errors, and how to remove it.",
+      "inLanguage": "en",
+      "dateModified": "2026-12-23",
+      "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/",
+      "image": "https://simplicity-io.github.io/og-lth.jpg",
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://simplicity-io.github.io/#org",
+        "name": "Simplicity.IO",
+        "url": "https://simplicity-io.github.io/"
+      },
+      "step": [
+        {
+          "@type": "HowToStep",
+          "position": 1,
+          "name": "Turn on the Linux Terminal",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/#step-1",
+          "text": "Follow how to enable the Linux Terminal on Android, then open the Terminal."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 2,
+          "name": "Update Debian and get curl",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/#step-2",
+          "text": "curl downloads the installer. sudo apt update && sudo apt upgrade -y && sudo apt install -y curl git"
+        },
+        {
+          "@type": "HowToStep",
+          "position": 3,
+          "name": "Install Claude Code",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/#step-3",
+          "text": "This is the install command from Anthropic's own documentation. It shows no progress while it downloads. curl -fsSL https://claude.ai/install.sh | bash"
+        },
+        {
+          "@type": "HowToStep",
+          "position": 4,
+          "name": "Check it",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/#step-4",
+          "text": "Open a new tab in the Terminal. A version number means it works. claude --version"
+        },
+        {
+          "@type": "HowToStep",
+          "position": 5,
+          "name": "Start it in a folder of its own",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/#step-5",
+          "text": "The first start asks you to sign in with your own account in the browser. After that, tell it what you want to build. mkdir -p ~/project && cd ~/project && claude"
+        }
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Simplicity.IO",
+          "item": "https://simplicity-io.github.io/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Linux Terminal Helper",
+          "item": "https://simplicity-io.github.io/linux-terminal-helper/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Run Claude Code on a phone",
+          "item": "https://simplicity-io.github.io/linux-terminal-helper/coding-agent/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <main class="wrap">
+    <a class="back" href="../">&larr; Linux Terminal Helper</a>
+    <h1>How to run Claude Code on an Android phone</h1>
+    <p class="lead">Some Android phones include a real Debian Linux, the <strong>Linux Terminal</strong>. Claude Code, Anthropic's coding agent, runs in it: it writes and changes code, runs commands and explains what it did, all on the phone. No root, no computer.</p>
+    <p class="note">Updated December 2026</p>
+
+    <h2>What you need</h2>
+    <ul class="features">
+      <li>A phone with Android's Linux Terminal: Google Pixel and other supported phones with Android 15 QPR2 or later.</li>
+      <li>A paid Claude plan or an Anthropic Console account. Claude's free plan doesn't include Claude Code.</li>
+      <li>Wi-Fi for the downloads, and a few GB of free storage. A keyboard helps.</li>
+    </ul>
+
+    <h2>Steps</h2>
+    <ol class="features steps">
+      <li id="step-1"><strong>Turn on the Linux Terminal.</strong> Follow <a href="../how-to-enable/">how to enable the Linux Terminal on Android</a>, then open the Terminal.</li>
+      <li id="step-2"><strong>Update Debian and get curl.</strong> curl downloads the installer.
+        <pre class="cmd"><code>sudo apt update &amp;&amp; sudo apt upgrade -y &amp;&amp; sudo apt install -y curl git</code></pre></li>
+      <li id="step-3"><strong>Install Claude Code.</strong> This is the install command from Anthropic's own documentation. It shows no progress while it downloads.
+        <pre class="cmd"><code>curl -fsSL https://claude.ai/install.sh | bash</code></pre></li>
+      <li id="step-4"><strong>Check it.</strong> Open a new tab in the Terminal. A version number means it works.
+        <pre class="cmd"><code>claude --version</code></pre></li>
+      <li id="step-5"><strong>Start it in a folder of its own.</strong> The first start asks you to sign in with your own account in the browser. After that, tell it what you want to build.
+        <pre class="cmd"><code>mkdir -p ~/project &amp;&amp; cd ~/project &amp;&amp; claude</code></pre></li>
+    </ol>
+
+    <h2>Good to know</h2>
+    <ul class="features">
+      <li>It works inside Linux, kept apart from your Android apps and data. By default it asks before it changes files or runs commands.</li>
+      <li>What you ask, and the code it reads, is sent to the AI service you sign in to. It needs an internet connection.</li>
+      <li>Other coding agents that support Debian on ARM64 processors can be set up the same way.</li>
+      <li>The full instructions are in <a href="https://code.claude.com/docs/en/setup" rel="noopener">Anthropic's documentation</a>.</li>
+    </ul>
+
+    <h2>Fixes for common problems</h2>
+    <section class="faq">
+      <details>
+        <summary>claude: command not found</summary>
+        <p>Open a new tab first. If it still isn't found, run <code>echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc</code> and open another tab. That folder is where the installer puts Claude Code.</p>
+      </details>
+      <details>
+        <summary>The install command seems to hang</summary>
+        <p>It downloads without showing progress. Stay on Wi-Fi, and keep the Terminal open and the screen on.</p>
+      </details>
+      <details>
+        <summary>It stops or gets killed while running</summary>
+        <p>Claude Code asks for at least 4 GB of memory, and Linux only gets a part of your phone's. Close other apps, then start it again.</p>
+      </details>
+      <details>
+        <summary>The Linux Terminal isn't on my phone</summary>
+        <p>See <a href="../how-to-enable/">which phones have it</a> and what to do when the switch is missing.</p>
+      </details>
+      <details>
+        <summary>How do I remove it?</summary>
+        <p>Run <code>rm -f ~/.local/bin/claude</code>, then <code>rm -rf ~/.local/share/claude</code>. To delete its settings and history as well, run <code>rm -rf ~/.claude ~/.claude.json</code>. Your project folders stay.</p>
+      </details>
+    </section>
+
+    <h2>Paste one script instead</h2>
+    <p class="lead"><a href="../">Linux Terminal Helper</a> has a free <strong>Coding agent</strong> kit: one script to paste that does the steps above, tells you what it installs before it starts, and can remove it again. You sign in yourself. Free on Google Play, Android 15 or later.</p>
+    <p class="cta">
+      <a href="https://play.google.com/store/apps/details?id=io.simplicity.toybox&amp;referrer=utm_source%3Dsimplicity_io_site%26utm_medium%3Dwebsite%26utm_campaign%3Dlth_coding_agent" rel="noopener"><img class="play" src="../../play-badge.png" width="646" height="250" alt="Get Linux Terminal Helper on Google Play"></a>
+    </p>
+
+    <h2>More from Simplicity.IO</h2>
+    <ul class="features">
+      <li><a href="../../mainline-module-info/">Mainline Module Info</a>: see which Google Play system update (Mainline) modules your phone has, and when each one last changed.</li>
+      <li><a href="../../ai-capability-check/">OnDevice AI Meter</a>: measure how fast your phone runs real AI models, offline.</li>
+      <li><a href="../../ultimate-platform-inspector/">Ultimate Platform Inspector</a>: watch live sensor readings and look up your phone's hardware and system details.</li>
+      <li><a href="../../slow-shutter/">SlowShutter</a>: a film camera simulator with its own darkroom.</li>
+    </ul>
+
+    <footer>
+      <div class="foot-links">
+        <a href="mailto:simplicity.io.dev@outlook.com">Contact</a>
+        <a href="../../privacy/">Privacy policy</a>
+        <span>&copy; Simplicity.IO</span>
+        <span>Not affiliated with Google, Debian or Anthropic. Claude is a trademark of Anthropic. Google Play and the Google Play logo are trademarks of Google LLC.</span>
+      </div>
+      <img class="foot-logo" src="../../logo-360.jpg" width="360" height="203" alt="Simplicity.IO logo">
+    </footer>
+  </main>
+</body>
+</html>

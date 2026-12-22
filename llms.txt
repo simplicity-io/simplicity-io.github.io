@@ -17,4 +17,5 @@
 - [OnDevice AI Meter: phone rankings](https://simplicity-io.github.io/ai-capability-check/rankings/) (English): comparable scores for the phones measured so far, on one scale.
 - [OnDevice AI Meter: what changed](https://simplicity-io.github.io/ai-capability-check/news/) (English): changes to how phones are tested and scored, newest first.
 - [How to enable the Linux Terminal on Android](https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/) (English): steps, first launch, supported phones and fixes for common problems.
+- [How to run Claude Code on an Android phone](https://simplicity-io.github.io/linux-terminal-helper/coding-agent/) (English): a coding agent in Android's built-in Linux Terminal, without root: requirements, commands, fixes and removal.
 - [Simplicity.IO privacy policy](https://simplicity-io.github.io/privacy/) (English): one policy for all Simplicity.IO apps, with a table of the services each app uses.
