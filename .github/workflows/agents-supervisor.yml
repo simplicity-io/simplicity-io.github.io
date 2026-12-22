@@ -212,6 +212,12 @@ jobs:
               gh issue comment "$N" -F /tmp/agent/c.md
               gh issue edit "$N" --add-label owner:decision
               set_state "$N" awaiting-owner ;;
+            # "park" (owner, 2026-12-22: agents asked again about work he had settled): a note, a log or an issue the owner
+            # starts later. No question, no assignee; his next comment on it starts triage again.
+            park)
+              gh issue comment "$N" --body "👔 **Supervisor:** noted, nothing to decide. $(jq -r '.reason // ""' $d) Your next comment here starts it."
+              gh label create state:planned --color c2e0c6 --description "A note, a log or parked by the owner; nobody works on it" >/dev/null 2>&1 || true
+              set_state "$N" planned ;;
             *)
               { echo "👔 **Supervisor** · **Not an agent task:** $(jq -r .reason $d)"; } > /tmp/agent/c.md
               gh issue comment "$N" -F /tmp/agent/c.md
