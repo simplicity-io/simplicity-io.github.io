@@ -6,11 +6,16 @@
   2. Every page under ai-capability-check/ is listed in sitemap.xml, and every sitemap URL under the site exists.
   3. Every hreflang alternate is reciprocal: the page it points to links back to the page with the same set.
   4. No analytics or tag-manager code on the pages (the site has no tracking).
+  5. Sitemap dates follow the pages: a page edited but not yet committed has today's lastmod, and no lastmod is more
+     than 14 days older than the page's last commit (a PR may wait that long) or in the future. The commit part needs
+     the full git history, so it is skipped in a shallow checkout.
 Exit 1 on any problem.
 """
+import datetime
 import glob
 import os
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
@@ -53,6 +58,39 @@ def page_file(url):
     if rel.endswith("/") or rel == "":
         rel += "index.html"
     return os.path.join(SITE, rel.lstrip("/"))
+
+
+def git(*args):
+    r = subprocess.run(["git", "-C", SITE, *args], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def check_lastmod(entries, fail):
+    """entries: (url, local file, lastmod as YYYY-MM-DD) from the sitemap."""
+    day = datetime.timedelta(days=1)            # editors and CI sit in different time zones
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    status = git("status", "--porcelain", "--untracked-files=all", "--no-renames")
+    if status is None:
+        print("lastmod: not a git checkout, dates not checked")
+        return
+    edited = {line[2:].strip().strip('"') for line in status.splitlines()}
+    full = git("rev-parse", "--is-shallow-repository") == "false"
+    for url, path, lastmod in entries:
+        rel = os.path.relpath(path, SITE).replace(os.sep, "/")
+        try:
+            date = datetime.date.fromisoformat(lastmod[:10])
+        except ValueError:
+            fail("sitemap: %s has no valid lastmod" % url)
+            continue
+        if date > today + day:
+            fail("sitemap: %s lastmod %s is in the future" % (url, date))
+        if rel in edited:
+            if date < today - day:
+                fail("sitemap: %s was edited, set its lastmod to today (now %s)" % (url, date))
+        elif full:
+            last = git("log", "-1", "--format=%cs", "--", rel)
+            if last and date < datetime.date.fromisoformat(last) - 14 * day:
+                fail("sitemap: %s lastmod %s, but the page last changed on %s" % (url, date, last))
 
 
 def main():
@@ -107,6 +145,15 @@ def main():
             url = BASE + "/" + rel[:-len("index.html")].replace(os.sep, "/")
             if url not in locs:
                 fail("sitemap: %s is missing" % url)
+
+    # 5. Sitemap dates.
+    entries = []
+    for u in ET.parse(sitemap).getroot().findall("s:url", ns):
+        loc = u.find("s:loc", ns).text.strip()
+        f = page_file(loc)
+        if f and os.path.exists(f):
+            entries.append((loc, f, (u.findtext("s:lastmod", "", ns) or "").strip()))
+    check_lastmod(entries, fail)
 
     # 3. Reciprocal hreflang.
     for path, p in pages.items():
