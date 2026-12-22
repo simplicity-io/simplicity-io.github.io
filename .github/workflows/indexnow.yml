@@ -1,0 +1,22 @@
+# After a push to main that changes a page, tells IndexNow (Bing and others) which addresses changed, so new and updated
+# pages are crawled sooner. Sends only public page addresses. The key file at the site root is public by design.
+name: indexnow
+on:
+  push:
+    branches: [main]
+    paths: ['**.html']
+permissions:
+  contents: read
+concurrency: indexnow
+jobs:
+  notify:
+    if: vars.INDEXNOW_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - env:
+          OLD: ${{ github.event.before }}
+          NEW: ${{ github.sha }}
+        run: python3 scripts/indexnow.py "$OLD" "$NEW"
