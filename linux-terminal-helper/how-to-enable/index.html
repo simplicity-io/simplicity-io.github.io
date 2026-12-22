@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to enable the Linux Terminal on Android: steps and fixes</title>
+  <meta name="description" content="Turn on Linux development environment in Developer options and the Terminal app appears. Steps, supported phones, and fixes when the switch is missing.">
+  <meta name="theme-color" content="#3a5f87">
+  <link rel="canonical" href="https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/">
+  <link rel="icon" type="image/png" sizes="192x192" href="../../icon-lth.png?v=20261030">
+  <link rel="apple-touch-icon" href="../../icon-lth.png?v=20261030">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Simplicity.IO">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="How to enable the Linux Terminal on Android: steps and fixes">
+  <meta property="og:description" content="Turn on Linux development environment in Developer options and the Terminal app appears. Steps, supported phones, and fixes when the switch is missing.">
+  <meta property="og:image" content="https://simplicity-io.github.io/og-lth.jpg">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="500">
+  <meta property="og:url" content="https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="How to enable the Linux Terminal on Android: steps and fixes">
+  <meta name="twitter:description" content="Turn on Linux development environment in Developer options and the Terminal app appears. Steps, supported phones, and fixes when the switch is missing.">
+  <meta name="twitter:image" content="https://simplicity-io.github.io/og-lth.jpg">
+  <link rel="stylesheet" href="../../style.css?v=20261030">
+  <style>
+    .cmd { overflow-x: auto; margin: .5rem 0 0; padding: .6rem .8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font: .9rem/1.5 var(--mono); }
+    .cmd code { font: inherit; }
+    .prose { max-width: 46rem; }
+    .steps li { scroll-margin-top: 1rem; }
+  </style>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "HowTo",
+      "name": "How to enable the Linux Terminal on Android",
+      "description": "Turn on Linux development environment in Developer options and the Terminal app appears. Steps, supported phones, and fixes when the switch is missing.",
+      "inLanguage": "en",
+      "dateModified": "2026-12-23",
+      "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/",
+      "image": "https://simplicity-io.github.io/og-lth.jpg",
+      "publisher": {
+        "@type": "Organization",
+        "@id": "https://simplicity-io.github.io/#org",
+        "name": "Simplicity.IO",
+        "url": "https://simplicity-io.github.io/"
+      },
+      "step": [
+        {
+          "@type": "HowToStep",
+          "position": 1,
+          "name": "Turn on Developer options",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/#step-1",
+          "text": "Open Settings > About phone and tap Build number 7 times, then enter your PIN. If you can't find it, search Settings for “Build number”. Skip this step if Developer options are already on."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 2,
+          "name": "Open Developer options",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/#step-2",
+          "text": "Go to Settings > System > Developer options. On some phones the menu sits elsewhere, so search Settings for “Developer options”."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 3,
+          "name": "Turn on Linux development environment",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/#step-3",
+          "text": "Find Linux development environment, open it, and turn on the switch. Its summary reads “(Experimental) Run Linux terminal on Android”. A new app called Terminal now appears in your app list."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 4,
+          "name": "Install Debian",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/#step-4",
+          "text": "Open Terminal and tap Install. The first launch downloads a Debian image of about 600 MB, so use Wi-Fi, and keep the Terminal open and the screen on until it finishes."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 5,
+          "name": "Update Debian",
+          "url": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/#step-5",
+          "text": "At the command prompt, run the line below. It gets the latest fixes for everything installed. sudo apt update && sudo apt upgrade"
+        }
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Simplicity.IO",
+          "item": "https://simplicity-io.github.io/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Linux Terminal Helper",
+          "item": "https://simplicity-io.github.io/linux-terminal-helper/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "How to enable the Linux Terminal",
+          "item": "https://simplicity-io.github.io/linux-terminal-helper/how-to-enable/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+</head>
+<body>
+  <main class="wrap">
+    <a class="back" href="../">&larr; Linux Terminal Helper</a>
+    <h1>How to enable the Linux Terminal on Android</h1>
+    <p class="lead">Turn on <strong>Linux development environment</strong> in <strong>Developer options</strong>. The Terminal app then appears in your app list and runs Debian Linux. It works on Google Pixel and other supported phones with Android 15 QPR2 (March 2025) or later, without root.</p>
+    <p class="note">Updated December 2026</p>
+
+    <h2>Steps</h2>
+    <ol class="features steps">
+      <li id="step-1"><strong>Turn on Developer options.</strong> Open <strong>Settings &rsaquo; About phone</strong> and tap <strong>Build number</strong> 7 times, then enter your PIN. If you can't find it, search Settings for &ldquo;Build number&rdquo;. Skip this step if Developer options are already on.</li>
+      <li id="step-2"><strong>Open Developer options.</strong> Go to <strong>Settings &rsaquo; System &rsaquo; Developer options</strong>. On some phones the menu sits elsewhere, so search Settings for &ldquo;Developer options&rdquo;.</li>
+      <li id="step-3"><strong>Turn on Linux development environment.</strong> Find <strong>Linux development environment</strong>, open it, and turn on the switch. Its summary reads &ldquo;(Experimental) Run Linux terminal on Android&rdquo;. A new app called <strong>Terminal</strong> now appears in your app list.</li>
+      <li id="step-4"><strong>Install Debian.</strong> Open <strong>Terminal</strong> and tap <strong>Install</strong>. The first launch downloads a Debian image of about 600 MB, so use Wi-Fi, and keep the Terminal open and the screen on until it finishes.</li>
+      <li id="step-5"><strong>Update Debian.</strong> At the command prompt, run the line below. It gets the latest fixes for everything installed.
+        <pre class="cmd"><code>sudo apt update &amp;&amp; sudo apt upgrade</code></pre></li>
+    </ol>
+
+    <h2>Which phones have it?</h2>
+    <p class="prose">The Linux Terminal is part of Android itself, but only some phones ship it: Google Pixel and other supported phones on Android 15 QPR2 or later. Android's documentation says Android calls these &ldquo;select devices&rdquo;, because the phone has to be able to run a virtual machine.ldquo;select devicesAndroid calls these &ldquo;select devices&rdquo;, because the phone has to be able to run a virtual machine.rdquo;: the phone has to support virtual machines. If the switch is missing after your updates are installed, your phone doesn't include it. Apps like Termux give you a Linux command line on other phones, without a virtual machine.</p>
+
+    <h2>What it runs</h2>
+    <p class="prose">The Terminal starts Debian in a virtual machine, powered by the Android Virtualization Framework (AVF) and kept apart from your Android apps and data. Install software with <code>apt</code>, for example <code>sudo apt install git</code>. The feature is still experimental and can change with system updates. Android's own page on it: <a href="https://source.android.com/docs/core/virtualization/usecases" rel="noopener">AVF use cases</a>.</p>
+
+    <h2>Fixes for common problems</h2>
+    <section class="faq">
+      <details>
+        <summary>The Linux switch isn't in Developer options</summary>
+        <p>The switch only appears on phones that can run the Linux Terminal. Install any pending system update, then look again. You can also search Settings for &ldquo;Linux&rdquo;. If it still isn't there, your phone doesn't include the Terminal, and no app can add it.</p>
+      </details>
+      <details>
+        <summary>The first download is stuck</summary>
+        <p>Stay on Wi-Fi, and keep the Terminal open and the screen on. If it doesn't move, close the Terminal, check your connection and free storage, then open it again.</p>
+      </details>
+      <details>
+        <summary>Linux won't start</summary>
+        <p>Restart your phone and open the Terminal again. Close other apps to free up memory. If it still won't start, open the Terminal's settings and look for <strong>Recovery</strong>. A reset there erases everything inside Linux, so back up your files first.</p>
+      </details>
+      <details>
+        <summary>The Terminal is gone after an update</summary>
+        <p>A system update may turn the switch off again. Open Developer options and check <strong>Linux development environment</strong>.</p>
+      </details>
+      <details>
+        <summary>I'm running out of storage</summary>
+        <p>Debian and your Linux files need a few GB. Inside Linux, <code>sudo apt clean</code> removes downloaded package files. Some Terminal versions also let you change the Linux disk size in their settings.</p>
+      </details>
+    </section>
+
+    <h2>Do it with guided setup</h2>
+    <p class="lead"><a href="../">Linux Terminal Helper</a> checks whether your phone has the Terminal, opens the right Settings screens for both switches, and then opens the Terminal with one tap from your home screen or Quick Settings. It also has ready-made commands to copy. Free on Google Play, Android 15 or later.</p>
+    <p class="cta">
+      <a href="https://play.google.com/store/apps/details?id=io.simplicity.toybox&amp;referrer=utm_source%3Dsimplicity_io_site%26utm_medium%3Dwebsite%26utm_campaign%3Dlth_guide" rel="noopener"><img class="play" src="../../play-badge.png" width="646" height="250" alt="Get Linux Terminal Helper on Google Play"></a>
+    </p>
+
+    <h2>More from Simplicity.IO</h2>
+    <ul class="features">
+      <li><a href="../../mainline-module-info/">Mainline Module Info</a>: see which Google Play system update (Mainline) modules your phone has, and when each one last changed.</li>
+      <li><a href="../../ai-capability-check/">OnDevice AI Meter</a>: measure how fast your phone runs real AI models, offline.</li>
+      <li><a href="../../ultimate-platform-inspector/">Ultimate Platform Inspector</a>: watch live sensor readings and look up your phone's hardware and system details.</li>
+      <li><a href="../../slow-shutter/">SlowShutter</a>: a film camera simulator with its own darkroom.</li>
+    </ul>
+
+    <footer>
+      <div class="foot-links">
+        <a href="mailto:simplicity.io.dev@outlook.com">Contact</a>
+        <a href="../../privacy/">Privacy policy</a>
+        <span>&copy; Simplicity.IO</span>
+        <span>Not affiliated with Google or Debian. Google Play and the Google Play logo are trademarks of Google LLC.</span>
+      </div>
+      <img class="foot-logo" src="../../logo-360.jpg" width="360" height="203" alt="Simplicity.IO logo">
+    </footer>
+  </main>
+</body>
+</html>
