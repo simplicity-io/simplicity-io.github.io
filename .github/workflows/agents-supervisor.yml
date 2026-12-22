@@ -1200,10 +1200,103 @@ jobs:
           fi
           gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
+  # Country prices, step 1 (owner, 2026-12-22, rules/PRICING.md): an agent's `agents:play-price-plan` comment holds one
+  # ```json request (product, base price, tiers). A fixed script reads Play with the key, changes nothing, and posts
+  # the old and new price of each country with the OK box; the owner's tick then runs `play-change` below.
+  play-price-plan:
+    if: >-
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
+      !github.event.issue.pull_request &&
+      (github.event.sender.login == github.repository_owner || github.event.sender.login == 'simplicity-agents[bot]') &&
+      contains(github.event.comment.body, '<!-- agents:play-price-plan -->')
+    concurrency:
+      group: play-price-plan-${{ github.repository }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    environment: play-release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/create-github-app-token@v1
+        id: app
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ format('{0},studio-handbook-github', github.event.repository.name) }}
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: app, sparse-checkout-cone-mode: true }
+      - uses: actions/checkout@v4
+        with: { repository: simplicity-io/studio-handbook-github, ref: main, path: .handbook, sparse-checkout: "scripts\n.agents\nrules", token: "${{ steps.app.outputs.token }}" }
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}   # the App posts the box, so the owner's tick starts play-change
+          GH_REPO: ${{ github.repository }}
+          CID: ${{ github.event.comment.id }}
+          N: ${{ github.event.issue.number }}
+          PKG: ${{ inputs.app-package }}
+          PLAY_RELEASE_SA_JSON: ${{ secrets.PLAY_RELEASE_SA_JSON }}
+        run: |
+          mkdir -p /tmp/agent
+          stop() { gh issue comment "$N" --body "👔 **Supervisor:** no price plan: $1 Nothing changed on Play."; exit 1; }
+          BODY=$(gh api "repos/$GH_REPO/issues/comments/$CID" --jq .body | tr -d '\r')
+          python3 - "$BODY" > /tmp/agent/request.json <<'PY' || stop "the comment needs exactly one \`\`\`json block."
+          import json, re, sys
+          blocks = re.findall(r"^```json\n(.*?)\n```", sys.argv[1], re.M | re.S)
+          if len(blocks) != 1:
+              sys.exit("need exactly one json block")
+          print(json.dumps(json.loads(blocks[0])))
+          PY
+          [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
+          [ -n "$PKG" ] && [ -n "$PLAY_RELEASE_SA_JSON" ] || stop "no \`play-release\` key or app package here."
+          pip install -q google-auth requests
+          if ! err=$(python3 .handbook/scripts/play_prices.py "$PKG" /tmp/agent/request.json /tmp/agent/plan.md 2>&1); then
+            printf '%s\n' "$err"; stop "\`$(printf '%s' "$err" | tail -1 | cut -c1-300)\`."
+          fi
+          gh issue comment "$N" -F /tmp/agent/plan.md
+          if grep -q '^- \[ \] OK: ' /tmp/agent/plan.md; then source .handbook/.agents/lib.sh; set_state "$N" awaiting-owner; fi
+      # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
+      # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
+      # First failure: agents-retry.yml re-runs it once (it looks for the marker below in the job log); second:
+      # state:blocked, and the owner's next comment starts a new round (issue-note).
+      - name: Failure notice
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          NUM: ${{ github.event.issue.number || github.event.pull_request.number }}
+          ATT: ${{ github.run_attempt }}
+          JOB: ${{ github.job }}
+        run: |
+          [ -n "$NUM" ] || exit 0
+          R=$GITHUB_REPOSITORY; URL="$GITHUB_SERVER_URL/$R/actions/runs/$GITHUB_RUN_ID"
+          if grep -qsiE "hit your [^.]*limit" /tmp/agent/claude.err; then echo "usage limit: lib.sh said so"; exit 0; fi
+          # The caller's GITHUB_TOKEN has no actions:read in app repos (owner, 2026-11-29, ACC#55: HTTP 403, so no notice and
+          # no retry): read the attempt with the App token, and fall back to the job's longest run time.
+          t=$(GH_TOKEN=${APP_TOKEN:-$GH_TOKEN} gh api "repos/$R/actions/runs/$GITHUB_RUN_ID/attempts/$ATT" --jq .run_started_at) \
+            || t=$(date -u -d '-80 min' +%Y-%m-%dT%H:%M:%SZ)
+          said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
+            --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
+          [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          if [ "$ATT" -lt 2 ]; then
+            echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
+            # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
+            GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
+          else
+            m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed again ($URL) and stopped. Your next comment here starts a new round."
+            if [ "$(gh api "repos/$R/issues/$NUM" --jq '.pull_request != null')" = false ]; then
+              for l in $(gh api "repos/$R/issues/$NUM/labels" --jq '.[].name | select(startswith("state:"))'); do
+                gh api -X DELETE "repos/$R/issues/$NUM/labels/$l" >/dev/null || true; done
+              gh api "repos/$R/issues/$NUM/labels" -f 'labels[]=state:blocked' >/dev/null || true
+            fi
+          fi
+          gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
+
   # Listing and tester changes in one tick (owner, 2026-11-26, card "Listing & testers too"). An agent posts an
   # `agents:play-change` comment: what and why, one ```json block, one "OK: apply this Play change" box. The
   # owner's tick is the OK (studio rules: listings and testers need it); a fixed script applies only listing
-  # text and tester groups, never prices, in-app products or anything else.
+  # text and tester groups, or the country prices and draft products of a `play-price-plan` comment (owner,
+  # 2026-12-22), never anything else.
   play-change:
     if: >-
       github.event_name == 'issue_comment' && github.event.action == 'edited' &&
@@ -1234,6 +1327,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           CID: ${{ github.event.comment.id }}
           N: ${{ github.event.issue.number }}
+          AUTHOR: ${{ github.event.comment.user.login }}
           PKG: ${{ inputs.app-package }}
           PLAY_RELEASE_SA_JSON: ${{ secrets.PLAY_RELEASE_SA_JSON }}
         run: |
@@ -1248,13 +1342,17 @@ jobs:
               sys.exit("need exactly one json block")
           print(json.dumps(json.loads(blocks[0])))
           PY
+          # Prices only from the plan the fixed script wrote, so the table the owner saw is the change.
+          if jq -e 'has("prices") or has("newProducts")' /tmp/agent/change.json >/dev/null && [ "$AUTHOR" != "simplicity-agents[bot]" ]; then
+            gh issue comment "$N" --body "👔 **Supervisor:** prices change only from a price plan I posted (\`agents:play-price-plan\`, handbook \`policy/OWNER-INTERFACE.md\`); nothing changed."; exit 1
+          fi
           [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
           [ -n "$PKG" ] && [ -n "$PLAY_RELEASE_SA_JSON" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no \`play-release\` key or app package here; nothing changed."; exit 1; }
           pip install -q google-auth requests
           if out=$(python3 .handbook/scripts/play-apply.py "$PKG" /tmp/agent/change.json 2>&1); then
             { printf '%s\n\n' "$BODY"; echo "> ✅ Applied by the Supervisor: $out <!-- agents:play-applied -->"; } > /tmp/agent/new.md
             gh api -X PATCH "repos/$GH_REPO/issues/comments/$CID" -F body=@/tmp/agent/new.md >/dev/null
-            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above). Listing changes may go through Play review."
+            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above). Listing changes may go through Play review; prices reach buyers within a few hours."
           else
             # A failure is never a dead end (owner, 2026-11-27): say what to do, hand the issue to the owner (assigned,
             # so GitHub notifies them) and keep the box re-tickable: untick and tick it again to retry.
