@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mainline Module Info: check your Google Play system update</title>
+  <title>Mainline services on Android: Google Play system update modules</title>
   <meta name="description" content="Mainline services on your Android phone: the Google Play system update (Project Mainline) modules, their versions and update dates. Free, no root. Android 10+.">
   <meta name="keywords" content="Mainline services, Mainline modules, Google Play system update, Project Mainline, Android Mainline, APEX modules">
   <meta name="theme-color" content="#3a5f87">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simplicity.IO">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="Mainline Module Info: your Google Play system update, module by module">
+  <meta property="og:title" content="Mainline services on Android: Google Play system update modules">
   <meta property="og:description" content="Mainline services on your Android phone: the Google Play system update (Project Mainline) modules, their versions and update dates. Free, no root. Android 10+.">
   <meta property="og:image" content="https://simplicity-io.github.io/og-mmi.jpg">
   <meta property="og:image:width" content="1024">
@@ -32,6 +32,7 @@
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Android 10+",
         "description": "Shows which Google Play system update (Project Mainline) modules an Android device runs, their versions and when they changed.",
+        "dateModified": "2026-12-22",
         "url": "https://simplicity-io.github.io/mainline-module-info/",
         "downloadUrl": "https://play.google.com/store/apps/details?id=io.simplicity.trainspotting",
         "image": "https://simplicity-io.github.io/icon-192.png",
@@ -71,6 +72,16 @@
           },
           {
             "@type": "Question",
+            "name": "How do I check my Google Play system update date?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Android's Settings shows the date of the installed Google Play system update (usually under Security or About phone, then Android version). Mainline Module Info also shows it on its dashboard and in its home-screen widget." }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need to restart after a Google Play system update?",
+            "acceptedAnswer": { "@type": "Answer", "text": "Updates to APEX modules take effect after a restart, because Android mounts them at boot. APK modules update like apps, without a restart." }
+          },
+          {
+            "@type": "Question",
             "name": "Does it need root or an account? What happens to my data?",
             "acceptedAnswer": { "@type": "Answer", "text": "No root and no account: the app reads what Android reports to any app about installed packages. The update history stays on your device. The privacy policy describes the ads and pseudonymous analytics the app uses." }
           }
@@ -79,7 +90,7 @@
     ]
   }
   </script>
-  <meta name="twitter:title" content="Mainline Module Info: check your Google Play system update">
+  <meta name="twitter:title" content="Mainline services on Android: Google Play system update modules">
   <meta name="twitter:image" content="https://simplicity-io.github.io/og-mmi.jpg">
 </head>
 <body>
@@ -94,6 +105,9 @@
       </div>
     </header>
     <p class="lead">Android updates part of itself through Google Play: the <strong>Google Play system update</strong>, built from <strong>Project Mainline</strong> modules. Mainline Module Info shows which of these modules your phone runs, their versions, and when they last changed. Mainline services are these Google Play system updates.</p>
+
+    <h2>What are Mainline services?</h2>
+    <p>Mainline services are the <strong>Google Play system updates</strong>: parts of Android itself, packaged as Mainline modules that Google can update through Google Play, separately from your phone maker's system updates. Android's Settings shows the date of the installed Google Play system update. It is not the same as the Android security update, which comes with your phone maker's system update, so the two dates usually differ.</p>
     <p class="cta">
       <a href="https://play.google.com/store/apps/details?id=io.simplicity.trainspotting&amp;referrer=utm_source%3Dsimplicity_io_site%26utm_medium%3Dwebsite%26utm_campaign%3Dmmi_top" rel="noopener"><img class="play" src="../play-badge.png" width="646" height="250" alt="Get it on Google Play"></a>
     </p>
@@ -104,6 +118,7 @@
       <li>10 languages</li>
       <li>light and dark</li>
     </ul>
+    <p class="note">Updated Dec 2026</p>
 
     <h2>What it shows</h2>
     <ul class="features">
@@ -129,6 +144,14 @@
 
     <h2>Questions</h2>
     <section class="faq">
+      <details>
+        <summary>How do I check my Google Play system update date?</summary>
+        <p>Android's Settings shows the date of the installed Google Play system update (usually under Security or About phone &rarr; Android version). Mainline Module Info also shows it on its dashboard and in its home-screen widget.</p>
+      </details>
+      <details>
+        <summary>Do I need to restart after a Google Play system update?</summary>
+        <p>Updates to <strong>APEX</strong> modules take effect after a restart, because Android mounts them at boot. <strong>APK</strong> modules update like apps, without a restart.</p>
+      </details>
       <details>
         <summary>What is a Google Play system update?</summary>
         <p>Since Android 10, parts of Android itself (media codecs, networking, permissions, time zones, the Android Runtime and more) are packaged as <em>Mainline modules</em> that Google can update through Google Play, separately from your phone maker's system updates. Android's Settings shows the date of the installed Google Play system update (usually under Security or About phone &rarr; Android version).</p>
