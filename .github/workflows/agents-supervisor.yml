@@ -13,13 +13,13 @@ on:
       protected: { type: string, default: '^(\.github|\.agents|scripts|templates)/' }
       sensitive: { type: string, default: '^(CLAUDE\.md|rules/.*|plan/(DECISIONS|OPEN-DECISIONS)\.md|policy/(PERMISSIONS|SECURITY|COSTS)\.md)$' }
       merge-method: { type: string, default: "squash" }
-      model: { type: string, default: "claude-sonnet-5-5" }
+      model: { type: string, default: "claude-sonnet-5-6" }
       kvm: { type: boolean, default: false, description: "Enable KVM before the verify command (it runs an emulator, e.g. MMI smoke test)" }
       screens-api: { type: string, default: "", description: "Unused since 2026-11-26 (screenshots by the DELL local agent); kept so callers need no change" }
       app-package: { type: string, default: "" }
       debug-apk: { type: string, default: "app/build/outputs/apk/debug/app-debug.apk" }
 env:
-  CLAUDE_VERSION: 2.1.332
+  CLAUDE_VERSION: 2.1.354
   MODEL: ${{ inputs.model }}
   H: .handbook
 jobs:
@@ -197,7 +197,7 @@ jobs:
               set_state "$N" ready-to-work ;;
             local)
               { echo "👔 **Supervisor plan**"; jq -r '.plan[] | "- " + .' $d; echo
-                echo "Handed to the DELL local agent (needs:local). Release notes and production checks still come to you first."; } > /tmp/agent/c.md
+                echo "Handed to the DELL local agent (needs:local). Release notes and production checks still come to you first. <!-- wake:dell -->"; } > /tmp/agent/c.md
               gh issue comment "$N" -F /tmp/agent/c.md
               gh issue edit "$N" --add-label "needs:local,kind:$kind"
               set_state "$N" ready-to-work ;;
@@ -262,11 +262,15 @@ jobs:
           fi
           gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
+  # A GitHub agent's PR is reviewed on every push (the agent pushes once per round). A Policy manager PR is reviewed once,
+  # when it is ready (owner, 2026-12-24: it was reviewed again after each push): opened or marked ready, never as a draft
+  # or on a push. "gh pr ready" below also sends ready_for_review, so that event starts nothing on an agent PR.
   review:
     if: >-
       github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.action != 'labeled' &&
-      vars.AGENTS_ENABLED != 'false' && (startsWith(github.head_ref, 'agent/issue-') ||
+      vars.AGENTS_ENABLED != 'false' && ((startsWith(github.head_ref, 'agent/issue-') && github.event.action != 'ready_for_review') ||
        (github.event.repository.name == 'studio-handbook-github' && startsWith(github.head_ref, 'policy/') &&
+        !github.event.pull_request.draft && github.event.action != 'synchronize' &&
         github.event.pull_request.user.login == github.repository_owner))
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -372,9 +376,14 @@ jobs:
         run: |
           [ -n "${SCREENS_NOTE:-}" ] && echo "| Screenshots | - | $SCREENS_NOTE |" >> /tmp/agent/table.md
           source "$H/.agents/lib.sh"
-          run_claude "$H/.agents/prompts/supervisor-review.md" /tmp/agent/out.json --model "$MODEL" --max-turns 20 --allowedTools "Read,Grep,Glob"
+          # App code gets a deeper read than docs (owner, 2026-12-24: reviews found no code bug in 98 rounds).
+          deep=(--effort medium --max-turns 20)
+          if [ -f gradlew ] && grep -qE '\.(kt|java|c|cc|cpp|h|hpp|kts|gradle)$|(^|/)AndroidManifest\.xml$' /tmp/agent/files.txt; then
+            deep=(--effort high --max-turns 40); echo "CODE=1" >> "$GITHUB_ENV"; fi
+          run_claude "$H/.agents/prompts/supervisor-review.md" /tmp/agent/out.json --model "$MODEL" "${deep[@]}" --allowedTools "Read,Grep,Glob"
           json_from_result /tmp/agent/out.json > /tmp/agent/verdict.json
-          cat /tmp/agent/verdict.json /tmp/agent/checks.txt
+          python3 "$H/.agents/review-unread.py" /tmp/agent/files.txt /tmp/agent/out.json /tmp/agent/verdict.json > /tmp/agent/read.json
+          cat /tmp/agent/verdict.json /tmp/agent/read.json /tmp/agent/checks.txt
       - name: Apply
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -403,12 +412,14 @@ jobs:
             [ -n "$url" ] || url=$(GH_TOKEN=${{ github.token }} gh issue create --title "Local checks (before merge): screenshots for $title" --label "needs:local,$kind,source:supervisor,state:ready-to-work" -F /tmp/agent/l.md)
             echo "| Screenshots | DELL lab (local agent), before merge | requested: $url |" >> /tmp/agent/table.md
           fi
-          # Verification section of the PR body (owner, 2026-11-25).
+          # Checks line of the PR body (owner, 2026-11-25; one line since 2026-12-24): what ran, without what had nothing to do.
           body=$(gh pr view "$PR" --json body --jq .body)
           { printf '%s\n' "${body%%<!-- verification -->*}"; echo "<!-- verification -->"
-            echo "## Verification (filled by the workflow)"; cat /tmp/agent/table.md
+            echo "**Checks** (run by the workflow on GitHub Actions):"
             local_items=$(grep -c '^- needs:local:' <<<"$body" || true)
-            echo "| Lab phones, AVDs, Test Lab, release install | DELL lab (local agent) | $([ "$local_items" -gt 0 ] && echo "$local_items item(s) handed over after merge" || echo "not needed") |"
+            [ "$local_items" = 0 ] || echo "| Lab checks | DELL lab | $local_items handed over after merge |" >> /tmp/agent/table.md
+            awk -F' [|] ' 'NR > 2 { sub(/^[|] /, "", $1); sub(/ [|]$/, "", $3)
+              if ($3 !~ /^(untouched|none asked)/) { printf "%s%s: %s", (n++ ? "; " : ""), $1, $3 } } END { print n ? "." : "none needed." }' /tmp/agent/table.md
             if [ -s /tmp/agent/screens.txt ]; then echo; echo "Screenshots:"; sed 's/^/- /' /tmp/agent/screens.txt; fi
             if [ -s /tmp/agent/gallery.md ]; then echo; cat /tmp/agent/gallery.md; fi; } > /tmp/agent/body.md
           gh pr edit "$PR" --body-file /tmp/agent/body.md || true
@@ -445,9 +456,19 @@ jobs:
           major=$(grep -hoE "versionName[ =]+['\"][0-9]+" app/build.gradle app/build.gradle.kts 2>/dev/null | head -1 | grep -oE '[0-9]+$' || true)
           if [[ "$HEAD_REF" == agent/issue-* ]] && [ -n "$major" ] && [ "$major" -lt 2 ] && [ "$AUTO_MERGE" != false ] \
              && ! grep -qx 'owner:decision' <<<"$labels"; then auto=1; why=""; fi
+          # Code nobody read is never merged by itself (owner, 2026-12-24), below 2.0.0 too.
+          rd=/tmp/agent/read.json; read=""; unread=0
+          if [ "${CODE:-}" = 1 ]; then
+            unread=$(jq '.unread | length' $rd); read=$(jq -r '" Read \(.code - (.unread | length)) of \(.code) changed code files."' $rd)
+            [ "$unread" = 0 ] || { auto=0; why="the review did not read: $(jq -r '.unread | if length > 5 then .[:5] + ["and \(length - 5) more"] else . end | join(", ")' $rd)"; }
+          fi
+          notes() { jq -r '(.notes // [])[:2][] | "- Minor: " + .' $v; }
           if [ "$verdict" = pass ]; then
-            { echo "<!-- supervisor:pass -->"; echo "👔 **Supervisor review: pass**"; jq -r '.summary[] | "- " + .' $v
-              jq -e '(.notes // []) | length > 0' $v >/dev/null && { echo; echo "Notes (non-blocking):"; jq -r '.notes[] | "- " + .' $v; }; } > /tmp/agent/c.md
+            { echo "<!-- supervisor:pass -->"
+              if [ "$unread" != 0 ]; then echo "👔 **Supervisor review: not complete.** No bug found so far.$read"
+              elif [ "${CODE:-}" = 1 ]; then echo "👔 **Supervisor review: pass.** No bug found.$read"
+              else echo "👔 **Supervisor review: pass.**"; fi
+              notes; } > /tmp/agent/c.md
             gh pr ready "$PR"
             if [ "$auto" = 1 ]; then
               { echo; echo "<!-- supervisor:merged -->Merged by the Supervisor (high confidence)."; } >> /tmp/agent/c.md
@@ -458,7 +479,7 @@ jobs:
               { echo; echo "Owner merge needed: $why"; } >> /tmp/agent/c.md
               gh pr comment "$PR" -F /tmp/agent/c.md
               # The owner follows the issue (owner, 2026-11-28, AICapabilityCheck#49): say there that the PR waits.
-              [ -z "$N" ] || gh issue comment "$N" --body "👔 **Supervisor:** ready for you: $(gh pr view "$PR" --json url --jq .url) passed review. Merge it, or comment on the PR or here to change it. ($why)" || true
+              [ -z "$N" ] || gh issue comment "$N" --body "👔 **Supervisor:** ready for you: $(gh pr view "$PR" --json url --jq .url) $([ "$unread" = 0 ] && echo "passed review" || echo "was not read in full"). Merge it, or comment on the PR or here to change it. ($why)" || true
             fi
             gh pr edit "$PR" --add-reviewer "$OWNER" || true
             [ -z "$N" ] || set_state "$N" awaiting-owner
@@ -466,11 +487,21 @@ jobs:
             gh pr comment "$PR" --body "👔 **Supervisor:** 3 fix rounds used; stopping. Owner decision needed."
             [ -z "$N" ] || { gh issue edit "$N" --add-label owner:decision; set_state "$N" blocked; }
           else
-            { echo "<!-- supervisor:fix -->"; echo "👔 **Supervisor review: changes requested** (round $((rounds+1)) of 3)"
-              jq -r '.fixes[] | "- " + .' $v; echo; echo '```'; cat /tmp/agent/checks.txt; echo '```'; } > /tmp/agent/c.md
+            # Findings as "where: problem. Fix. Test."; a check's log only when a check failed.
+            { echo "<!-- supervisor:fix -->"
+              n=$(jq '(.fixes // [])[:5] | length' $v); [ "$CHECKS_OK" = 1 ] || n="$n, and a failed check"
+              echo "👔 **Supervisor review: must fix: $n** (round $((rounds+1)) of 3).$read"; echo
+              jq -r '(.fixes // [])[:5] | to_entries[] | "\(.key + 1). " + (.value | if type == "string" then . else
+                "`\(.at // "?")`: \(.problem // "")" + (if (.fix // "") != "" then " **Fix:** " + .fix else "" end)
+                + (if (.test // "") != "" then " **Test:** " + .test else "" end) end)' $v
+              notes
+              [ "$CHECKS_OK" = 1 ] || { echo; echo '```'; tail -c 2500 /tmp/agent/checks.txt; echo '```'
+                echo "Full log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; }; } > /tmp/agent/c.md
             gh pr comment "$PR" -F /tmp/agent/c.md
             [ -z "$N" ] || set_state "$N" changes-requested   # App token: starts the role's workflow again
-            # Policy PRs: the Policy manager is subscribed to its PR and pushes the fixes itself.
+            # Policy PRs: back to draft. The Policy manager is subscribed to its PR, pushes the fixes itself and marks it
+            # ready again, which starts the next review.
+            [ "${POLICY:-}" != 1 ] || gh pr ready "$PR" --undo || true
           fi
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
       # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
@@ -560,7 +591,7 @@ jobs:
                if [ -z "$url" ]; then
                  printf 'The owner commented on %s (%s), a PR opened by a DELL session. For the session that opened it\n(the tag at the end of the PR body): answer on the PR and close this issue.\n' "$link" "$title" > /tmp/h.md
                  url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "Owner comment on PR #$PR: $title" --label "needs:local,source:supervisor,state:ready-to-work" -F /tmp/h.md)
-               else gh issue comment "$url" --body "Another owner comment on $link." >/dev/null; fi
+               else gh issue comment "$url" --body "Another owner comment on $link. <!-- wake:dell -->" >/dev/null; fi
                gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "👔 **Supervisor:** not a GitHub-agent PR, so your comment went to the DELL session that opened it: $url" ;;
           esac
       - if: env.HEAD_REF != ''
@@ -846,7 +877,7 @@ jobs:
           if [ -n "$n" ]; then
             [ "$(gh issue view "$n" --json title --jq .title)" = "$title" ] && { echo "no change for #$n"; exit 0; }
             gh issue edit "$n" --title "$title" --body-file /tmp/agent/rel.md
-            gh issue comment "$n" --body "👔 **Supervisor:** the owner changed the request in #$pr: track is now **$track**."
+            gh issue comment "$n" --body "👔 **Supervisor:** the owner changed the request in #$pr: track is now **$track**. <!-- wake:dell -->"
           else
             url=$(gh issue create --title "$title" --label "needs:local,kind:release,source:supervisor,state:ready-to-work" -F /tmp/agent/rel.md)
             n=${url##*/}
@@ -942,20 +973,20 @@ jobs:
           meta=$(grep -o '<!-- agents:promote [^>]*-->' <<<"$BODY" | head -1)
           code=$(sed -nE 's/.* code=([0-9]+).*/\1/p' <<<"$meta"); from=$(sed -nE 's/.* from=([a-z]+).*/\1/p' <<<"$meta")
           to=$(sed -nE 's/.* to=([a-z,]+).*/\1/p' <<<"$meta"); final=$(sed -nE 's/.* final=([01]).*/\1/p' <<<"$meta")
-          [ -n "$code" ] && [ -n "$from" ] && [ -n "$to" ] || { gh issue comment "$N" --body "👔 **Supervisor:** the promote comment has no code/from/to; nothing promoted."; exit 1; }
+          [ -n "$code" ] && [ -n "$from" ] && [ -n "$to" ] || { gh issue comment "$N" --body "👔 **Supervisor:** the promote comment has no code/from/to; nothing promoted. <!-- wake:dell -->"; exit 1; }
           # Production needs the blocking-issue check: its OK box must say so (studio rules "Play releases").
           if grep -q production <<<"$to" && ! grep -q '^- \[[xX]\] OK: no blocking issue' <<<"$BODY"; then
             gh issue comment "$N" --body "👔 **Supervisor:** production needs the box \"OK: no blocking issue; ...\"; nothing promoted."; exit 1
           fi
           # The production gate (rules/QUALITY.md): no passing run for this very versionCode, no production.
           if grep -q production <<<"$to" && ! gate=$(bash .handbook/scripts/prod-gate-check.sh "$GH_REPO" "$code"); then
-            gh issue comment "$N" --body "👔 **Supervisor:** not promoted to production: $gate. Once it has passed, untick and tick the OK box again."
+            gh issue comment "$N" --body "👔 **Supervisor:** not promoted to production: $gate. Once it has passed, untick and tick the OK box again. <!-- wake:dell -->"
             gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             exit 1
           fi
           [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
-          [ -n "$PKG" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no app package found; nothing promoted."; exit 1; }
-          python3 - "$BODY" > /tmp/agent/notes.json <<'PY' || { gh issue comment "$N" --body "👔 **Supervisor:** no \`\`\`<language> release-notes block in the promote comment; nothing promoted."; exit 1; }
+          [ -n "$PKG" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no app package found; nothing promoted. <!-- wake:dell -->"; exit 1; }
+          python3 - "$BODY" > /tmp/agent/notes.json <<'PY' || { gh issue comment "$N" --body "👔 **Supervisor:** no \`\`\`<language> release-notes block in the promote comment; nothing promoted. <!-- wake:dell -->"; exit 1; }
           import json, re, sys
           blocks = re.findall(r"^```([a-z]{2,3}(?:-[A-Za-z0-9]+)?)\n(.*?)\n```", sys.argv[1], re.M | re.S)
           if not blocks:
@@ -963,7 +994,7 @@ jobs:
           print(json.dumps([{"language": l, "text": t.strip()} for l, t in blocks]))
           PY
           if [ -z "$PLAY_RELEASE_SA_JSON" ]; then
-            gh issue comment "$N" --body "👔 **Supervisor:** the \`play-release\` key is not set up in this repo yet, so the DELL local agent promotes $code to $to as before."
+            gh issue comment "$N" --body "👔 **Supervisor:** the \`play-release\` key is not set up in this repo yet, so the DELL local agent promotes $code to $to as before. <!-- wake:dell -->"
             gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             exit 0
           fi
@@ -971,12 +1002,12 @@ jobs:
           if out=$(python3 .handbook/scripts/play-promote.py "$PKG" "$code" "$from" "$to" /tmp/agent/notes.json 2>&1); then
             { printf '%s\n\n' "$BODY"; echo "> ✅ Promoted by the Supervisor: $out <!-- agents:promoted -->"; } > /tmp/agent/new.md
             gh api -X PATCH "repos/$GH_REPO/issues/comments/$CID" -F body=@/tmp/agent/new.md >/dev/null
-            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above)."
+            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above).$([ "$final" = 1 ] || echo " <!-- wake:dell -->")"
             gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             [ "$final" = 1 ] && gh issue close "$N" --comment "All requested tracks are done." || true
           else
             printf '%s\n' "$out" | tail -3
-            gh issue comment "$N" --body "👔 **Supervisor:** promotion failed, nothing changed on Play: \`$(printf '%s' "$out" | tail -1 | cut -c1-200)\`"
+            gh issue comment "$N" --body "👔 **Supervisor:** promotion failed, nothing changed on Play: \`$(printf '%s' "$out" | tail -1 | cut -c1-200)\` <!-- wake:dell -->"
             exit 1
           fi
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
@@ -1085,7 +1116,7 @@ jobs:
           [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
           echo "$PKG" > /tmp/agent/pkg
           if [ -z "$PLAY_RELEASE_SA_JSON" ] || [ -z "$PKG" ]; then
-            gh issue comment "$N" --body "👔 **Supervisor:** no \`play-release\` key or app package here, so the DELL local agent writes the release notes."
+            gh issue comment "$N" --body "👔 **Supervisor:** no \`play-release\` key or app package here, so the DELL local agent writes the release notes. <!-- wake:dell -->"
             gh issue edit "$N" --remove-label play:notes --add-label needs:local; exit 1
           fi
           pip install -q google-auth requests
@@ -1256,7 +1287,7 @@ jobs:
           PLAY_RELEASE_SA_JSON: ${{ secrets.PLAY_RELEASE_SA_JSON }}
         run: |
           mkdir -p /tmp/agent
-          stop() { gh issue comment "$N" --body "👔 **Supervisor:** no price plan: $1 Nothing changed on Play."; exit 1; }
+          stop() { gh issue comment "$N" --body "👔 **Supervisor:** no price plan: $1 Nothing changed on Play. <!-- wake:dell -->"; exit 1; }
           BODY=$(gh api "repos/$GH_REPO/issues/comments/$CID" --jq .body | tr -d '\r')
           python3 - "$BODY" > /tmp/agent/request.json <<'PY' || stop "the comment needs exactly one \`\`\`json block."
           import json, re, sys
@@ -1355,7 +1386,7 @@ jobs:
           BODY=$(gh api "repos/$GH_REPO/issues/comments/$CID" --jq .body | tr -d '\r')
           grep -q '^- \[[xX]\] OK: apply this Play change' <<<"$BODY" || { echo "OK box not ticked"; exit 0; }
           grep -q '<!-- agents:play-applied' <<<"$BODY" && { echo "already applied"; exit 0; }
-          python3 - "$BODY" > /tmp/agent/change.json <<'PY' || { gh issue comment "$N" --body "👔 **Supervisor:** the Play change has no single \`\`\`json block; nothing changed."; exit 1; }
+          python3 - "$BODY" > /tmp/agent/change.json <<'PY' || { gh issue comment "$N" --body "👔 **Supervisor:** the Play change has no single \`\`\`json block; nothing changed. <!-- wake:dell -->"; exit 1; }
           import json, re, sys
           blocks = re.findall(r"^```json\n(.*?)\n```", sys.argv[1], re.M | re.S)
           if len(blocks) != 1:
@@ -1364,15 +1395,15 @@ jobs:
           PY
           # Prices only from the plan the fixed script wrote, so the table the owner saw is the change.
           if jq -e 'has("prices") or has("newProducts")' /tmp/agent/change.json >/dev/null && [ "$AUTHOR" != "simplicity-agents[bot]" ]; then
-            gh issue comment "$N" --body "👔 **Supervisor:** prices change only from a price plan I posted (\`agents:play-price-plan\`, handbook \`policy/OWNER-INTERFACE.md\`); nothing changed."; exit 1
+            gh issue comment "$N" --body "👔 **Supervisor:** prices change only from a price plan I posted (\`agents:play-price-plan\`, handbook \`policy/OWNER-INTERFACE.md\`); nothing changed. <!-- wake:dell -->"; exit 1
           fi
           [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
-          [ -n "$PKG" ] && [ -n "$PLAY_RELEASE_SA_JSON" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no \`play-release\` key or app package here; nothing changed."; exit 1; }
+          [ -n "$PKG" ] && [ -n "$PLAY_RELEASE_SA_JSON" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no \`play-release\` key or app package here; nothing changed. <!-- wake:dell -->"; exit 1; }
           pip install -q google-auth requests
           if out=$(python3 .handbook/scripts/play-apply.py "$PKG" /tmp/agent/change.json 2>&1); then
             { printf '%s\n\n' "$BODY"; echo "> ✅ Applied by the Supervisor: $out <!-- agents:play-applied -->"; } > /tmp/agent/new.md
             gh api -X PATCH "repos/$GH_REPO/issues/comments/$CID" -F body=@/tmp/agent/new.md >/dev/null
-            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above). Listing changes may go through Play review; prices reach buyers within a few hours."
+            gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above). Listing changes may go through Play review; prices reach buyers within a few hours. <!-- wake:dell -->"
           else
             # A failure is never a dead end (owner, 2026-11-27): say what to do, hand the issue to the owner (assigned,
             # so GitHub notifies them) and keep the box re-tickable: untick and tick it again to retry.
@@ -1394,7 +1425,7 @@ jobs:
             { echo "👔 **Supervisor:** the Play change failed; nothing changed."; echo
               echo "- **To fix:** $fix"
               echo "- **Then:** untick and tick the OK box again to retry."; echo
-              echo "Error: \`$err\`"; } > /tmp/agent/fail.md
+              echo "Error: \`$err\` <!-- wake:dell -->"; } > /tmp/agent/fail.md
             gh issue comment "$N" -F /tmp/agent/fail.md
             source .handbook/.agents/lib.sh
             set_state "$N" awaiting-owner
