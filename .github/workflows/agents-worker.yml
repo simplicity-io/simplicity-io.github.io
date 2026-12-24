@@ -324,7 +324,7 @@ jobs:
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
             # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
             GH_TOKEN=$APP_TOKEN gh workflow run agents-retry.yml -R "$GITHUB_REPOSITORY_OWNER/studio-handbook-github" -f wait=11 \
-              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; its hourly schedule picks this up"
+              >/dev/null 2>&1 || echo "::warning::could not start agents-retry; start it by hand (Actions > agents-retry)"
             m="👔 **Supervisor:** ⚠️ the \`$JOB\` step failed ($URL). It is re-run once automatically in about 15 minutes; nothing is needed from you."
             [ ! -s /tmp/agent/fail.txt ] || m="$m (\`$(head -c 200 /tmp/agent/fail.txt | tr -d '`')\`)"
           else
