@@ -549,17 +549,20 @@ jobs:
   comment:
     # Also the owner's PR reviews (owner, 2026-11-28: a "Request changes" review on site#5 went unseen): a submitted
     # review with a body, inline comments or changes requested is handled like a comment; a bare approval is not.
+    # Nothing he writes on a PR goes unread (owner, 2026-12-24): an approval with a note, and a comment on a merged or
+    # closed PR, start this job too. The step below drops the bare approval.
     if: >-
       vars.AGENTS_ENABLED != 'false' && ((
       github.event_name == 'issue_comment' &&
       (github.event.action == 'created' || (github.event.action == 'edited' && github.event.changes.body.from != null &&
        github.event.sender.login == github.repository_owner)) &&
-      github.event.issue.pull_request && github.event.issue.state == 'open' &&
+      github.event.issue.pull_request && (github.event.issue.state == 'open' ||
+       (github.event.action == 'created' && !startsWith(github.event.comment.body, '<!--') && !startsWith(github.event.comment.body, '📜') &&
+        !startsWith(github.event.comment.body, '🤖') && !startsWith(github.event.comment.body, '👔'))) &&
       github.event.comment.user.login == github.repository_owner &&
       !contains(github.event.comment.body, '<!-- agent:') && !startsWith(github.event.comment.body, '**Local')) || (
       github.event_name == 'pull_request_review' && github.event.action == 'submitted' &&
-      github.event.review.user.login == github.repository_owner && github.event.pull_request.state == 'open' &&
-      github.event.review.state != 'approved' && !contains(github.event.review.body || '', '<!-- agent:')))
+      github.event.review.user.login == github.repository_owner && !contains(github.event.review.body || '', '<!-- agent:')))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency: comment-${{ github.event.issue.number || github.event.pull_request.number }}
@@ -577,9 +580,38 @@ jobs:
           PR: ${{ github.event.issue.number || github.event.pull_request.number }}
           CID: ${{ github.event.comment.id || github.event.review.id }}
           REVIEW: ${{ github.event_name == 'pull_request_review' }}
+          REVIEW_STATE: ${{ github.event.review.state }}
+          WORDS: ${{ github.event.comment.body || github.event.review.body }}
+          AT: ${{ github.event.comment.created_at || github.event.review.submitted_at }}
         run: |
-          head=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json headRefName --jq .headRefName)
-          case "$head" in agent/issue-*) echo "HEAD_REF=$head" >> "$GITHUB_ENV"; echo "N=${head#agent/issue-}" >> "$GITHUB_ENV"
+          inline=""
+          [ "$REVIEW" != true ] || inline=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews/$CID/comments" \
+            --jq '.[] | "\n- On `" + .path + "` line " + ((.line // .original_line) | tostring) + ":\n" + .body')
+          if [ "$REVIEW_STATE" = approved ] && [ -z "${WORDS//[[:space:]]/}$inline" ]; then echo "bare approval: nothing to answer"; exit 0; fi
+          # The PR as it is now, not as it was in the event: he may merge right after commenting.
+          pr=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json headRefName,state,closedAt,title)
+          head=$(jq -r .headRefName <<<"$pr"); st=$(jq -r .state <<<"$pr"); [ "$st" = OPEN ] || head=closed
+          case "$head" in
+            closed) # Merged or closed (owner, 2026-12-24): its branch and its session are gone, so an issue carries his words.
+              link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR"; was=merged; [ "$st" = MERGED ] || was=closed
+              # "Close with comment": the words are the reason for closing, not a request.
+              if [ "$st" = CLOSED ] && [ "$(date -d "$AT" +%s)" -le "$(($(date -d "$(jq -r .closedAt <<<"$pr")" +%s) + 5))" ]; then
+                gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "👔 **Supervisor:** closed, with your comment as the reason. If it asks for something, comment here again."; exit 0
+              fi
+              [ "$REVIEW" = true ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$CID/reactions" -f content=eyes > /dev/null || true
+              { echo "The owner wrote on $link ($(jq -r .title <<<"$pr")), which is already $was:"; echo
+                printf '%s\n%s\n' "$WORDS" "$inline" | sed 's/^/> /'; echo
+                echo "Do what it asks as a new change, or answer it. Reply on that pull request, then close this issue."; } > /tmp/h.md
+              name="Owner comment on PR #$PR"; url=""
+              if [ "${GITHUB_REPOSITORY#*/}" = simplicity-io.github.io ]; then   # no DELL session watches the site: triage plans it
+                url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$name: $(jq -r .title <<<"$pr")" -F /tmp/h.md)
+              else
+                url=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --label needs:local --search "in:title \"$name\"" --json url --jq '.[0].url // empty')
+                if [ -n "$url" ]; then echo "<!-- wake:dell -->" >> /tmp/h.md; gh issue comment "$url" -F /tmp/h.md >/dev/null
+                else url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$name: $(jq -r .title <<<"$pr")" --label "needs:local,source:supervisor,state:ready-to-work" -F /tmp/h.md); fi
+              fi
+              gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "👔 **Supervisor:** this PR is $was, so your comment is now $url. The answer comes here." ;;
+            agent/issue-*) echo "HEAD_REF=$head" >> "$GITHUB_ENV"; echo "N=${head#agent/issue-}" >> "$GITHUB_ENV"
               # Seen at once (owner, 2026-11-26): an eyes reaction on the owner's comment.
               [ "$REVIEW" = true ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$CID/reactions" -f content=eyes > /dev/null || true ;;
             policy/*) echo "Policy manager PR ($head): the Policy manager session is subscribed to it." ;;
@@ -627,6 +659,7 @@ jobs:
             fi
             if [ "$REVIEW" = true ]; then
               echo; echo "# The owner's review ($REVIEW_STATE)"; printf '%s\n' "$COMMENT"
+              [ "$REVIEW_STATE" != approved ] || { echo; echo "He approved and wrote this with it: do what it asks. Praise alone needs only a reply."; }
               gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews/$CID/comments" \
                 --jq '.[] | "\n- On `" + .path + "` line " + ((.line // .original_line) | tostring) + ":\n" + .body'
             else
@@ -1611,14 +1644,19 @@ jobs:
       vars.AGENTS_ENABLED != 'false' &&
       github.event_name == 'issue_comment' && !github.event.issue.pull_request &&
       github.event.sender.login == github.repository_owner && github.event.comment.user.login == github.repository_owner &&
-      !contains(github.event.comment.body, '<!-- agent') &&
+      !contains(github.event.comment.body, '<!-- agent') && ((
+      (contains(github.event.issue.labels.*.name, 'needs:local') || contains(github.event.issue.labels.*.name, 'needs:console')) &&
+      github.event.action == 'created' && github.event.issue.state == 'closed' &&
+      !startsWith(github.event.comment.body, '<!--') && !startsWith(github.event.comment.body, '📜') &&
+      !startsWith(github.event.comment.body, '🤖') && !startsWith(github.event.comment.body, '👔') &&
+      !startsWith(github.event.comment.body, '**Local')) || (
       !contains(github.event.issue.labels.*.name, 'needs:local') && !contains(github.event.issue.labels.*.name, 'needs:console') &&
       (github.event.issue.user.login == github.repository_owner || github.event.issue.user.login == 'simplicity-agents[bot]') &&
       ((github.event.action == 'created' && github.event.issue.state == 'closed') ||
        (github.event.issue.state == 'open' && !contains(github.event.issue.labels.*.name, 'state:awaiting-owner') &&
         (github.event.action == 'created' || (github.event.action == 'edited' && github.event.changes.body.from != null)) &&
         (contains(github.event.issue.labels.*.name, 'agent:engineer') || contains(github.event.issue.labels.*.name, 'agent:writer') ||
-         (github.event.action == 'created' && contains(github.event.issue.labels.*.name, 'kind:policy') && !contains(github.event.issue.labels.*.name, 'agent:policy')))))
+         (github.event.action == 'created' && contains(github.event.issue.labels.*.name, 'kind:policy') && !contains(github.event.issue.labels.*.name, 'agent:policy')))))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency: issue-${{ github.event.issue.number }}
@@ -1635,6 +1673,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           N: ${{ github.event.issue.number }}
           EDITED: ${{ github.event.action == 'edited' && '1' || '' }}
+          AT: ${{ github.event.comment.created_at }}
         run: |
           # Runs after the round that was going when the owner wrote; look at the issue as it is now.
           read -r st labels < <(gh issue view "$N" --json state,labels --jq '.state + " " + ([.labels[].name] | join(","))')
@@ -1642,7 +1681,16 @@ jobs:
           restate() { local old; old=$(tr ',' '\n' <<<"$labels" | grep '^state:' | paste -sd, -)
             [ -z "$old" ] || gh issue edit "$N" --remove-label "$old" >/dev/null
             gh issue edit "$N" --add-label "$1" >/dev/null; }   # App token: the new label starts the next workflow
-          has needs:local || has needs:console && exit 0
+          # A closed DELL issue (owner, 2026-12-24): the DELL's watcher reminds about open issues only, so a comment here was
+          # lost when the DELL was off or at its limit. Open again, it is repeated until the DELL answers.
+          if has needs:local || has needs:console; then
+            [ "$st" = CLOSED ] || exit 0
+            closed=$(gh issue view "$N" --json closedAt --jq .closedAt)   # "Close with comment" isn't a request
+            [ "$(date -d "$AT" +%s)" -gt "$(($(date -d "$closed" +%s) + 5))" ] || exit 0
+            gh issue reopen "$N" >/dev/null
+            gh issue comment "$N" --body "👔 **Supervisor:** reopened for your comment; the DELL answers it here."
+            exit 0
+          fi
           # Closed issue (owner, 2026-11-29 gap audit): reopen it. Reopening starts triage, which reads every owner
           # comment; policy issues go to the Policy manager run instead.
           if [ "$st" = CLOSED ]; then
