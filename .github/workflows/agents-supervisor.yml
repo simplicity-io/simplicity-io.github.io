@@ -483,7 +483,13 @@ jobs:
               if [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" != "$SHA" ]; then
                 gh pr comment "$PR" --body "👔 **Supervisor:** not merged after all: new commits came in during the review.$([ -n "$N" ] || echo " For the session that opened this: add the label \`agents:review\` once you are finished.")"; exit 0
               fi
+              conflict="the merge failed, most likely a conflict with main. Merge main into the branch and push"
+              if [ -n "$N" ] && tell_dell "$PR" "$N" "$conflict; the push starts the next review. Then answer here in one line."; then
+                gh pr comment "$PR" --body "👔 **Supervisor:** the merge failed, most likely a conflict with main; the DELL session that opened this resolves it."
+                set_state "$N" changes-requested; exit 0
+              fi
               if [ "${SESSION_PR:-}" = 1 ]; then
+                tell_dell "$PR" "" "$conflict, then mark it ready again (app and site repos: also the label \`agents:review\`)." || true
                 gh pr comment "$PR" --body "👔 **Supervisor:** the merge failed, most likely a conflict with main. For the session that opened this: merge main into the branch, then mark it ready again (app and site repos: also the label \`agents:review\`)."
                 gh pr ready "$PR" --undo || true; exit 0
               fi
@@ -515,6 +521,9 @@ jobs:
             # A session's own PR: back to draft. That session follows its PR, pushes the fixes and marks it ready again (app
             # repos: also the label agents:review), which starts the next review.
             [ "${SESSION_PR:-}" != 1 ] || gh pr ready "$PR" --undo || true
+            again="push them together; the push starts the next review"
+            [ "${SESSION_PR:-}" != 1 ] || again="push them, then mark it ready again (app and site repos: also the label \`agents:review\`)"
+            tell_dell "$PR" "$N" "the review asks for changes (its last comment). Make them on the branch, or say on the PR why one is wrong, and $again. Then answer here in one line." || true
           fi
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
       # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
@@ -725,6 +734,7 @@ jobs:
               jq -r '.fix[] | "- " + .' $d; } >> /tmp/agent/c.md
             gh pr comment "$PR" -F /tmp/agent/c.md
             set_state "$N" changes-requested   # App token: starts the engineer again
+            tell_dell "$PR" "$N" "the owner commented on it and asks for changes (the last Supervisor comment there lists them). Make them on the branch and push them together. Then answer here in one line." || true
           else
             gh pr comment "$PR" -F /tmp/agent/c.md
           fi
@@ -770,7 +780,12 @@ jobs:
   # On merge: state:done, hand needs:local items to the DELL local agent, offer a release (owner, 2026-11-25).
   # GITHUB_TOKEN on purpose: the issues it opens start no workflow (no triage, no worker).
   done:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed' && startsWith(github.head_ref, 'agent/issue-')
+    # Also a PR a DELL session opened from another branch: only to tell that session it was merged.
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' && (startsWith(github.head_ref, 'agent/issue-') ||
+      (github.event.pull_request.merged && github.event.pull_request.user.login == github.repository_owner &&
+       (contains(github.event.pull_request.body, '<!-- agent:local -->') || contains(github.event.pull_request.body, '— 🤖 ') ||
+        contains(github.event.pull_request.body, '— 🧪 '))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v1
@@ -793,9 +808,13 @@ jobs:
           SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           source "$H/.agents/lib.sh"
+          if [[ "$HEAD" != agent/issue-* ]]; then
+            tell_dell "$PR" "" "merged as ${SHA:0:7}. Do what you left for after the merge; if nothing is left, close this issue." || true; exit 0
+          fi
           N=${HEAD#agent/issue-}
           if [ "$MERGED" != true ]; then set_state "$N" blocked; exit 0; fi
           set_state "$N" done
+          tell_dell "$PR" "$N" "merged as ${SHA:0:7}. Do what you left for after the merge; if nothing is left, close this issue." || true
           mkdir -p /tmp/agent
           kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
           gh pr view "$PR" --json body --jq .body | sed -n 's/^- needs:local: */- ⬜ /p' > /tmp/agent/local.md
