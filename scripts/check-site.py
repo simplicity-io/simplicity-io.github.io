@@ -3,7 +3,7 @@
     python3 scripts/check-site.py
 
   1. Every local link (href/src) in every HTML page resolves to a file; a #fragment points to an id on that page.
-  2. Every page under ai-capability-check/ is listed in sitemap.xml, and every sitemap URL under the site exists.
+  2. Every page under ai-capability-check/ (redirect pages aside) is listed in sitemap.xml, and every sitemap URL under the site exists.
   3. Every hreflang alternate is reciprocal: the page it points to links back to the page with the same set.
   4. No analytics or tag-manager code on the pages (the site has no tracking).
   5. Sitemap dates follow the pages: a page edited but not yet committed has today's lastmod, and no lastmod is more
@@ -143,7 +143,7 @@ def main():
         rel = os.path.relpath(path, SITE)
         if rel.startswith("ai-capability-check" + os.sep) and rel.endswith("index.html"):
             url = BASE + "/" + rel[:-len("index.html")].replace(os.sep, "/")
-            if url not in locs:
+            if url not in locs and 'http-equiv="refresh"' not in open(path, encoding="utf-8").read():
                 fail("sitemap: %s is missing" % url)
 
     # 5. Sitemap dates.
