@@ -17,7 +17,7 @@ on:
       bump-file: { type: string, default: "", description: "Gradle file whose versionCode/versionName the workflow bumps (engineer)" }
       bump-title: { type: string, default: "Bump version to {name} ({code})" }
 env:
-  CLAUDE_VERSION: 2.1.332
+  CLAUDE_VERSION: 2.1.354
   H: .handbook
 jobs:
   work:
@@ -179,7 +179,7 @@ jobs:
         run: |
           source "$H/.agents/lib.sh"
           if [ "$ROLE" = engineer ]; then
-            model=${MODEL_IN:-claude-opus-5-5}; turns=60
+            model=${MODEL_IN:-claude-opus-5-6}; turns=60
             tools="Read,Grep,Glob,Edit,Write,Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git rm:*),Bash(git mv:*)"
             [ -z "$VERIFY" ] || tools="$tools,Bash(${VERIFY%% *}:*)"   # e.g. Bash(./gradlew:*)
             echo "Verify command you may run: ${VERIFY:-none}" >> /tmp/agent/issue.md
@@ -191,7 +191,7 @@ jobs:
           fi
           [ "$TURNS_IN" = 0 ] || turns=$TURNS_IN
           # agents:takeover (owner, 2026-11-29): the owner asked for the Supervisor's help; any role runs at the high tier.
-          [ "$TAKEOVER" != true ] || { model=claude-opus-5-5; [ "$turns" -ge 60 ] || turns=60; }
+          [ "$TAKEOVER" != true ] || { model=claude-opus-5-6; [ "$turns" -ge 60 ] || turns=60; }
           run_claude "$H/.agents/prompts/$ROLE.md" /tmp/agent/out.json --model "$model" --max-turns "$turns" --allowedTools "$tools" \
             --disallowedTools "Bash(git push:*),Bash(git commit:*),Bash(curl:*),Bash(gh:*)"
           json_from_result /tmp/agent/out.json > /tmp/agent/result.json
