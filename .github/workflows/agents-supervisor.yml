@@ -11,7 +11,7 @@ on:
       verify: { type: string, default: "", description: "Build/test command the review runs (app repos)" }
       link-check: { type: boolean, default: false, description: "Run scripts/check-links.py of the caller repo" }
       protected: { type: string, default: '^(\.github|\.agents|scripts|templates)/' }
-      sensitive: { type: string, default: '^(CLAUDE\.md|rules/.*|plan/(DECISIONS|OPEN-DECISIONS)\.md|policy/(PERMISSIONS|SECURITY|COSTS)\.md)$' }
+      sensitive: { type: string, default: "", description: "Unused since 2026-12-24 (.agents/merge-rule.py decides); kept so callers need no change" }
       merge-method: { type: string, default: "squash" }
       model: { type: string, default: "claude-sonnet-5-6" }
       kvm: { type: boolean, default: false, description: "Enable KVM before the verify command (it runs an emulator, e.g. MMI smoke test)" }
@@ -262,16 +262,25 @@ jobs:
           fi
           gh api "repos/$R/issues/$NUM/comments" -f body="$m" >/dev/null || echo "::warning::could not comment on #$NUM"
 
-  # A GitHub agent's PR is reviewed on every push (the agent pushes once per round). A Policy manager PR is reviewed once,
-  # when it is ready (owner, 2026-12-24: it was reviewed again after each push): opened or marked ready, never as a draft
-  # or on a push. "gh pr ready" below also sends ready_for_review, so that event starts nothing on an agent PR.
+  # A GitHub agent's PR is reviewed on every push (the agent pushes once per round). Every other PR (Policy manager, cloud
+  # threads, lab sessions; owner, 2026-12-24: "Why am I the one merging all pr?") is reviewed once, when its author says it is
+  # finished: opened ready, marked ready, or given the label agents:review (app repos don't send ready_for_review). Never as a
+  # draft or on a push. "gh pr ready" below also sends ready_for_review, so that event starts nothing on an agent PR. The PR
+  # must come from this repo, from the owner's account (sessions post under it), and go to the default branch.
   review:
     if: >-
       github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.action != 'labeled' &&
       vars.AGENTS_ENABLED != 'false' && ((startsWith(github.head_ref, 'agent/issue-') && github.event.action != 'ready_for_review') ||
-       (github.event.repository.name == 'studio-handbook-github' && startsWith(github.head_ref, 'policy/') &&
-        !github.event.pull_request.draft && github.event.action != 'synchronize' &&
-        github.event.pull_request.user.login == github.repository_owner))
+       (!startsWith(github.head_ref, 'agent/issue-') && !github.event.pull_request.draft && github.event.action != 'synchronize' &&
+        github.event.pull_request.user.login == github.repository_owner &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == github.event.repository.default_branch)) || (
+      github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'agents:review' &&
+      vars.AGENTS_ENABLED != 'false' && github.event.pull_request.state == 'open' && !github.event.pull_request.draft &&
+      !startsWith(github.head_ref, 'agent/issue-') &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency: review-${{ github.head_ref }}
@@ -309,11 +318,12 @@ jobs:
         run: |
           mkdir -p /tmp/agent
           { echo "Repository: $GITHUB_REPOSITORY"; echo; } > /tmp/agent/issue.md
-          if [[ "$HEAD" == policy/* ]]; then
-            # The Policy manager's handbook PR (owner, 2026-11-26): no issue; the PR text is the task. Nothing is
-            # blocked; .github changes (the agents' own permissions and tokens) go to the owner (SENSITIVE below).
-            N=""; echo "POLICY=1" >> "$GITHUB_ENV"; PROTECTED='a^'
-            echo "Branch: $HEAD (a Policy manager PR)" >> /tmp/agent/issue.md
+          if [[ "$HEAD" != agent/issue-* ]]; then
+            # A session's own PR (Policy manager, cloud thread, lab): no issue; the PR text is the task. Nothing is blocked;
+            # what agents may do, money and privacy go to the owner (.agents/merge-rule.py).
+            N=""; echo "SESSION_PR=1" >> "$GITHUB_ENV"; PROTECTED='a^'
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/agents:review" >/dev/null 2>&1 || true
+            echo "Branch: $HEAD (a session's own PR; the text below is the task)" >> /tmp/agent/issue.md
             gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
           else
             N=${HEAD#agent/issue-}
@@ -377,12 +387,12 @@ jobs:
           [ -n "${SCREENS_NOTE:-}" ] && echo "| Screenshots | - | $SCREENS_NOTE |" >> /tmp/agent/table.md
           source "$H/.agents/lib.sh"
           # App code gets a deeper read than docs (owner, 2026-12-24: reviews found no code bug in 98 rounds).
-          deep=(--effort medium --max-turns 20)
+          deep=(--effort medium --max-turns 20); [ "$(wc -l < /tmp/agent/diff.patch)" -le 1500 ] || deep=(--effort medium --max-turns 40)
           if [ -f gradlew ] && grep -qE '\.(kt|java|c|cc|cpp|h|hpp|kts|gradle)$|(^|/)AndroidManifest\.xml$' /tmp/agent/files.txt; then
             deep=(--effort high --max-turns 40); echo "CODE=1" >> "$GITHUB_ENV"; fi
           run_claude "$H/.agents/prompts/supervisor-review.md" /tmp/agent/out.json --model "$MODEL" "${deep[@]}" --allowedTools "Read,Grep,Glob"
           json_from_result /tmp/agent/out.json > /tmp/agent/verdict.json
-          python3 "$H/.agents/review-unread.py" /tmp/agent/files.txt /tmp/agent/out.json /tmp/agent/verdict.json > /tmp/agent/read.json
+          python3 "$H/.agents/review-unread.py" /tmp/agent/files.txt /tmp/agent/out.json /tmp/agent/verdict.json /tmp/agent/diff.patch > /tmp/agent/read.json
           cat /tmp/agent/verdict.json /tmp/agent/read.json /tmp/agent/checks.txt
       - name: Apply
         env:
@@ -390,27 +400,27 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           OWNER: ${{ github.repository_owner }}
           AUTO_MERGE: ${{ vars.AUTO_MERGE }}
-          SENSITIVE: ${{ inputs.sensitive }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           METHOD: ${{ inputs.merge-method }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
           source "$H/.agents/lib.sh"
           v=/tmp/agent/verdict.json
           verdict=$(jq -r .verdict $v); [ "$CHECKS_OK" = 1 ] || verdict=fix
-          [ "${POLICY:-}" != 1 ] || SENSITIVE='^\.github/'   # Policy manager PRs: only workflows need the owner
           if [ "${SCREENS_LOCAL:-}" = 1 ] && [ "$verdict" = pass ]; then
-            # Changed screens: the DELL local agent photographs them on lab devices before the owner merges.
+            # Changed screens: the DELL local agent photographs them on lab devices. The merge doesn't wait for it (owner,
+            # 2026-12-24): nothing ships before the lab's build and the production gate, which compares screenshots too.
             title=$(gh pr view "$PR" --json title --jq .title)
-            kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
-            { echo "Screenshots for #$PR ($title), before merge, at $(git rev-parse --short HEAD). Issue #$N."; echo
+            kind=kind:feature; [ -z "$N" ] || kind=$(gh issue view "$N" --json labels --jq '[.labels[].name | select(startswith("kind:"))][0] // "kind:feature"')
+            { echo "Screenshots for #$PR ($title), at $(git rev-parse --short HEAD).${N:+ Issue #$N.}"; echo
               jq -r '.[] | "- ⬜ " + .name + " (" + ([(if .night then "dark" else "light" end), (.locale // "en-US"), (if .tablet then "tablet" else "phone" end)] | join(", ")) + ")" + (if (.how // "") != "" then ": " + .how else "" end)' /tmp/agent/screens.json
-              echo; echo "For the DELL local agent (.handbook .agents/prompts/local-agent.md): build the PR branch \`${{ github.head_ref }}\` (debug),"
+              echo; echo "For the DELL local agent (.handbook .agents/prompts/local-agent.md): build main, or the PR's branch while #$PR is open (debug),"
               echo "take each screenshot on lab AVDs or phones, look at it before posting (right screen, loaded, asked state),"
               echo "put the PNGs on agent-screens \`pr-$PR/local/\` and post them as one comment on #$PR with one line each."
-              echo "Do not commit to the PR branch. Close this issue when done."; } > /tmp/agent/l.md
+              echo "Do not commit to the PR branch. A wrong screen: open a kind:bug issue with the picture. Close this issue when done."; } > /tmp/agent/l.md
             url=$(gh issue list --state open --label needs:local --search "in:title \"screenshots for $title\"" --json url --jq '.[0].url // empty')
-            [ -n "$url" ] || url=$(GH_TOKEN=${{ github.token }} gh issue create --title "Local checks (before merge): screenshots for $title" --label "needs:local,$kind,source:supervisor,state:ready-to-work" -F /tmp/agent/l.md)
-            echo "| Screenshots | DELL lab (local agent), before merge | requested: $url |" >> /tmp/agent/table.md
+            [ -n "$url" ] || url=$(GH_TOKEN=${{ github.token }} gh issue create --title "Local checks: screenshots for $title" --label "needs:local,$kind,source:supervisor,state:ready-to-work" -F /tmp/agent/l.md)
+            echo "| Screenshots | DELL lab (local agent) | requested: $url |" >> /tmp/agent/table.md
           fi
           # Checks line of the PR body (owner, 2026-11-25; one line since 2026-12-24): what ran, without what had nothing to do.
           body=$(gh pr view "$PR" --json body --jq .body)
@@ -424,13 +434,11 @@ jobs:
             if [ -s /tmp/agent/gallery.md ]; then echo; cat /tmp/agent/gallery.md; fi; } > /tmp/agent/body.md
           gh pr edit "$PR" --body-file /tmp/agent/body.md || true
           rounds=$(gh pr view "$PR" --json comments --jq '[.comments[] | select(.body|contains("<!-- supervisor:fix -->"))] | length')
-          # Auto-merge (owner, 2026-11-25): only high confidence, no owner decision, nothing sensitive.
-          auto=1; why=$(jq -r '.confidence_reason // ""' $v)
-          [ "$(jq -r '.confidence // "low"' $v)" = high ] || { auto=0; why="low confidence: $why"; }
-          [ "$AUTO_MERGE" != false ] || { auto=0; why="auto-merge switched off"; }
-          labels=""; [ -z "$N" ] || labels=$(gh issue view "$N" --json labels --jq '.labels[].name'); files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename')
-          grep -qx 'owner:decision' <<<"$labels" && { auto=0; why="owner decision on the issue"; }
-          grep -qE "$SENSITIVE" <<<"$files" && { auto=0; why="touches rules, decisions or build settings"; }
+          # Who merges (owner, 2026-12-24: "I only merge low confidence ones"): .agents/merge-rule.py, from the handbook's main,
+          # so a PR can't change the rule it is judged by. It fails closed: no answer means the owner merges.
+          labels=$(gh pr view "$PR" --json labels --jq '.labels[].name'); [ -z "$N" ] || labels+=$'\n'$(gh issue view "$N" --json labels --jq '.labels[].name')
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[]' | jq -s . > /tmp/agent/files.json
+          files=$(jq -r '.[].filename' /tmp/agent/files.json); news=false
           # News pages on the site (owner, 2026-12-01; ACC CLAUDE.md "News page"): the owner approves every News update.
           # Only a change to the News text counts (owner, 2026-12-06): a rebuild that touches only the page frame
           # (head, navigation, footer) is not a News update.
@@ -441,27 +449,24 @@ jobs:
               | sed -n '/<main/,/<\/main>/p' | sed 's/<[^>]*>//g' | tr -s ' \t\n' ' '; }
             for f in $(grep -E '(^|/)news/' <<<"$files" || true); do
               a=$(news_text "$f" "$base"); b=$(news_text "$f" "$head")   # empty = added, deleted or not fetched: counts as a change
-              [ -n "$a" ] && [ "$a" = "$b" ] || { auto=0; why="changes the News text: the owner approves News"; }
+              [ -n "$a" ] && [ "$a" = "$b" ] || news=true
             done
-            # Rankings rebuilds (owner, 2026-12-06): generated pages, merged by the Supervisor unless the results are
-            # very controversial (the review then says "low"), so their size alone does not stop the merge.
-            grep -qE '(^|/)rankings/' <<<"$files" && ! grep -qvE '\.html$|^sitemap\.xml$' <<<"$files" && rebuild=1
+            # Rankings rebuilds and site builds (owner, 2026-12-06): pages a workflow made, merged by the Supervisor unless the
+            # results are very controversial (the review then says "low"); the review needn't have read every line.
+            if [ -n "$N" ] && ! grep -qvE '\.html$|^sitemap\.xml$' <<<"$files" \
+               && { grep -qE '(^|/)rankings/' <<<"$files" || grep -q '<!-- site-build repo=' /tmp/agent/issue.md; }; then rebuild=1; fi
           fi
-          size=$(gh pr view "$PR" --json additions,deletions --jq '.additions + .deletions')
-          [ "$size" -le 300 ] || [ "$rebuild" = 1 ] || { auto=0; why="large diff ($size lines)"; }
-          [ "$rounds" -lt 2 ] || { auto=0; why="needed $rounds fix rounds"; }
-          [ "${SCREENS_LOCAL:-}" != 1 ] || { auto=0; why="screenshots by the DELL local agent first"; }
-          # Apps below 2.0.0 (owner, 2026-12-09; rules/STUDIO.md "App repos below 2.0.0 push to main"): the owner merges
-          # nothing; phase 1 merges every passing agent PR at once (the no-PR flow follows). An owner decision still waits.
           major=$(grep -hoE "versionName[ =]+['\"][0-9]+" app/build.gradle app/build.gradle.kts 2>/dev/null | head -1 | grep -oE '[0-9]+$' || true)
-          if [[ "$HEAD_REF" == agent/issue-* ]] && [ -n "$major" ] && [ "$major" -lt 2 ] && [ "$AUTO_MERGE" != false ] \
-             && ! grep -qx 'owner:decision' <<<"$labels"; then auto=1; why=""; fi
-          # Code nobody read is never merged by itself (owner, 2026-12-24), below 2.0.0 too.
-          rd=/tmp/agent/read.json; read=""; unread=0
-          if [ "${CODE:-}" = 1 ]; then
-            unread=$(jq '.unread | length' $rd); read=$(jq -r '" Read \(.code - (.unread | length)) of \(.code) changed code files."' $rd)
-            [ "$unread" = 0 ] || { auto=0; why="the review did not read: $(jq -r '.unread | if length > 5 then .[:5] + ["and \(length - 5) more"] else . end | join(", ")' $rd)"; }
-          fi
+          jq -n --arg repo "${GITHUB_REPOSITORY#*/}" --arg title "$(gh pr view "$PR" --json title --jq .title)" --arg labels "$labels" \
+            --arg major "$major" --arg auto "${AUTO_MERGE:-}" --argjson news "$news" --argjson gen "$rebuild" \
+            '{repo: $repo, title: $title, labels: ($labels | split("\n") | map(select(. != ""))), major: ($major | if . == "" then null else tonumber end),
+              auto: ($auto != "false"), news: $news, generated: ($gen == 1)}' > /tmp/agent/pr.json
+          rd=/tmp/agent/read.json
+          python3 "$H/.agents/merge-rule.py" /tmp/agent/pr.json /tmp/agent/files.json "$v" "$rd" > /tmp/agent/merge.json || true
+          auto=0; [ "$(jq -r .merge /tmp/agent/merge.json 2>/dev/null)" != true ] || auto=1
+          why=$(jq -r '.why // ""' /tmp/agent/merge.json 2>/dev/null); [ "$auto" = 1 ] || why=${why:-the merge rule gave no answer}
+          read=""; unread=$(jq '(.unread + .diff_unread) | length' $rd); [ "$rebuild" = 0 ] || unread=0
+          [ "${CODE:-}" != 1 ] || read=$(jq -r '" Read \(.code - (.unread | length)) of \(.code) changed code files."' $rd)
           notes() { jq -r '(.notes // [])[:2][] | "- Minor: " + .' $v; }
           if [ "$verdict" = pass ]; then
             { echo "<!-- supervisor:pass -->"
@@ -471,10 +476,18 @@ jobs:
               notes; } > /tmp/agent/c.md
             gh pr ready "$PR"
             if [ "$auto" = 1 ]; then
-              { echo; echo "<!-- supervisor:merged -->Merged by the Supervisor (high confidence)."; } >> /tmp/agent/c.md
+              { echo; echo "<!-- supervisor:merged -->Merged by the Supervisor."; } >> /tmp/agent/c.md
               gh pr comment "$PR" -F /tmp/agent/c.md
-              gh pr merge "$PR" "--$METHOD" --delete-branch && exit 0   # closed event -> done job -> state:done
-              gh pr comment "$PR" --body "👔 **Supervisor:** merge failed; handing to the owner."
+              # Only the commit that was reviewed: a push that came in meanwhile is not merged unread.
+              gh pr merge "$PR" "--$METHOD" --delete-branch --match-head-commit "$SHA" && exit 0   # closed event -> done job -> state:done
+              if [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" != "$SHA" ]; then
+                gh pr comment "$PR" --body "👔 **Supervisor:** not merged after all: new commits came in during the review.$([ -n "$N" ] || echo " For the session that opened this: add the label \`agents:review\` once you are finished.")"; exit 0
+              fi
+              if [ "${SESSION_PR:-}" = 1 ]; then
+                gh pr comment "$PR" --body "👔 **Supervisor:** the merge failed, most likely a conflict with main. For the session that opened this: merge main into the branch, then mark it ready again (app and site repos: also the label \`agents:review\`)."
+                gh pr ready "$PR" --undo || true; exit 0
+              fi
+              gh pr comment "$PR" --body "👔 **Supervisor:** the merge failed (a conflict with main?), so it waits for you."
             else
               { echo; echo "Owner merge needed: $why"; } >> /tmp/agent/c.md
               gh pr comment "$PR" -F /tmp/agent/c.md
@@ -499,9 +512,9 @@ jobs:
                 echo "Full log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; }; } > /tmp/agent/c.md
             gh pr comment "$PR" -F /tmp/agent/c.md
             [ -z "$N" ] || set_state "$N" changes-requested   # App token: starts the role's workflow again
-            # Policy PRs: back to draft. The Policy manager is subscribed to its PR, pushes the fixes itself and marks it
-            # ready again, which starts the next review.
-            [ "${POLICY:-}" != 1 ] || gh pr ready "$PR" --undo || true
+            # A session's own PR: back to draft. That session follows its PR, pushes the fixes and marks it ready again (app
+            # repos: also the label agents:review), which starts the next review.
+            [ "${SESSION_PR:-}" != 1 ] || gh pr ready "$PR" --undo || true
           fi
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
       # comment with the run link. A usage-limit pause and the deliberate stops (they comment first) are left alone.
