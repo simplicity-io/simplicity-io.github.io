@@ -349,6 +349,13 @@ jobs:
             else r=FAILED; ok=0; echo "verify: FAILED (last 40 lines)" >> /tmp/agent/checks.txt; tail -40 /tmp/agent/verify.log >> /tmp/agent/checks.txt; fi
             echo "| \`$VERIFY\` | $where | $r |" >> /tmp/agent/table.md
           fi
+          # Unit test line coverage (rules/QUALITY.md), once the app has the gate; text-only changes can't move it.
+          if [ -f .github/workflows/quality.yml ] && [ -f gradlew ] && grep -qvE '\.md$|^docs/|^fastlane/' /tmp/agent/files.txt; then
+            if bash "$H/scripts/coverage.sh" "${GITHUB_REPOSITORY#*/}" > /tmp/agent/coverage.log 2>&1; then r=passed; else r=FAILED; ok=0; fi
+            c=$(grep -m1 -oE 'Unit test line coverage: .*' /tmp/agent/coverage.log | sed 's/Unit test line coverage: //' || true)
+            { echo "coverage: $r ${c:-(not measured)}"; [ "$r" = passed ] || grep -A24 -m1 '^## ' /tmp/agent/coverage.log || tail -30 /tmp/agent/coverage.log; } >> /tmp/agent/checks.txt
+            echo "| Unit test line coverage | $where | $r: ${c:-not measured} |" >> /tmp/agent/table.md
+          fi
           if grep -qE "$PROTECTED" /tmp/agent/files.txt; then
             echo "protected path changed" >> /tmp/agent/checks.txt; ok=0; r="changed (blocked)"; else r="untouched"; fi
           echo "| Protected paths | $where | $r |" >> /tmp/agent/table.md
@@ -918,7 +925,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { sparse-checkout: app, sparse-checkout-cone-mode: true }
       - uses: actions/checkout@v4   # the handbook is private: the App token reads it (first run failed, LTH #52)
-        with: { repository: simplicity-io/studio-handbook-github, ref: main, path: .handbook, sparse-checkout: scripts, token: "${{ steps.app.outputs.token }}" }
+        with: { repository: simplicity-io/studio-handbook-github, ref: main, path: .handbook, sparse-checkout: "scripts\nquality", token: "${{ steps.app.outputs.token }}" }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -939,6 +946,12 @@ jobs:
           # Production needs the blocking-issue check: its OK box must say so (studio rules "Play releases").
           if grep -q production <<<"$to" && ! grep -q '^- \[[xX]\] OK: no blocking issue' <<<"$BODY"; then
             gh issue comment "$N" --body "👔 **Supervisor:** production needs the box \"OK: no blocking issue; ...\"; nothing promoted."; exit 1
+          fi
+          # The production gate (rules/QUALITY.md): no passing run for this very versionCode, no production.
+          if grep -q production <<<"$to" && ! gate=$(bash .handbook/scripts/prod-gate-check.sh "$GH_REPO" "$code"); then
+            gh issue comment "$N" --body "👔 **Supervisor:** not promoted to production: $gate. Once it has passed, untick and tick the OK box again."
+            gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
+            exit 1
           fi
           [ -n "$PKG" ] || PKG=$(grep -hoE "applicationId[ =]+['\"][a-z0-9_.]+['\"]" app/build.gradle* 2>/dev/null | head -1 | grep -oE "[a-z0-9_.]{3,}" | tail -1)
           [ -n "$PKG" ] || { gh issue comment "$N" --body "👔 **Supervisor:** no app package found; nothing promoted."; exit 1; }
@@ -1142,6 +1155,7 @@ jobs:
             echo "👔 **Supervisor** · **Release notes for $tracks** (versionCode $code), written by the Supervisor from: $(jq -r '.basis // ""' /tmp/agent/notes.json)"
             echo
             if grep -q production <<<"$to"; then
+              echo "**Production gate:** $(bash "$H/scripts/prod-gate-check.sh" "$GITHUB_REPOSITORY" "$code" || true)"; echo
               echo "**Blocking-issue check:**"; jq -r 'if (.blocking // []) == [] then "- none found" else .blocking[] | "- " + . end' /tmp/agent/notes.json; echo
               # Language tiers heads-up (owner, 2026-12-21): never blocking; gone once nothing is missing.
               if jq -e '(.languages // []) | length > 0' /tmp/agent/notes.json >/dev/null; then
