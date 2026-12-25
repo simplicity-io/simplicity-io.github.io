@@ -552,6 +552,11 @@ jobs:
           said=$(gh api "repos/$R/issues/$NUM/comments?since=$t&per_page=100" \
             --jq '[.[] | select(.created_at >= "'"$t"'" and (.body | test("^(<!--[^>]*-->\\s*)?(👔|🛸|✍️|📜)")))] | length' || echo 0)
           [ "$said" = 0 ] || { echo "the job explained its stop on #$NUM"; exit 0; }
+          # The usage limit: agents-retry's 11 minutes are too short (handbook#229, 2026-12-25), so the DELL starts it after the reset.
+          if [ -s /tmp/agent/limit.txt ]; then
+            gh api "repos/$R/issues/$NUM/comments" -f body="👔 **Supervisor:** ⏸️ Paused: $(cat /tmp/agent/limit.txt). The DELL starts this review again after the reset; nothing is needed from you." >/dev/null
+            exit 0
+          fi
           if [ "$ATT" -lt 2 ]; then
             echo "agents-unexplained-failure"   # agents-retry.yml re-runs runs whose log has this line
             # Start the retry now (owner, 2026-11-29, site#6: GitHub ran the hourly schedule 3 times in 14 h); it waits 11 min.
@@ -784,12 +789,13 @@ jobs:
   # On merge: state:done, hand needs:local items to the DELL local agent, offer a release (owner, 2026-11-25).
   # GITHUB_TOKEN on purpose: the issues it opens start no workflow (no triage, no worker).
   done:
-    # Also a PR a DELL session opened from another branch: only to tell that session it was merged.
+    # Also a PR a DELL session opened from another branch, or took over from a cloud session (apps only): just to tell it.
     if: >-
       github.event_name == 'pull_request' && github.event.action == 'closed' && (startsWith(github.head_ref, 'agent/issue-') ||
       (github.event.pull_request.merged && github.event.pull_request.user.login == github.repository_owner &&
        (contains(github.event.pull_request.body, '<!-- agent:local -->') || contains(github.event.pull_request.body, '— 🤖 ') ||
-        contains(github.event.pull_request.body, '— 🧪 '))))
+        contains(github.event.pull_request.body, '— 🧪 ') || (contains(github.event.pull_request.body, '<!-- agent:cloud -->') &&
+         github.event.repository.name != 'studio-handbook-github' && github.event.repository.name != 'simplicity-io.github.io'))))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v1
