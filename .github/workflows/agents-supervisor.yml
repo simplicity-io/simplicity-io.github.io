@@ -326,7 +326,7 @@ jobs:
             echo "Branch: $HEAD (a session's own PR; the text below is the task)" >> /tmp/agent/issue.md
             gh pr view "$PR" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
           else
-            N=${HEAD#agent/issue-}
+            N=${HEAD#agent/issue-}; N=${N%%[!0-9]*}   # agent/issue-15-79: the first number (MMI#81 was never reviewed)
             gh issue view "$N" --json title,body --jq '"# " + .title + "\n\n" + .body' >> /tmp/agent/issue.md
             gh issue view "$N" --json comments \
               --jq '.comments[] | select(.author.login|test("simplicity")) | "\n---\n" + .body' >> /tmp/agent/issue.md
@@ -468,6 +468,14 @@ jobs:
           read=""; unread=$(jq '(.unread + .diff_unread) | length' $rd); [ "$rebuild" = 0 ] || unread=0
           [ "${CODE:-}" != 1 ] || read=$(jq -r '" Read \(.code - (.unread | length)) of \(.code) changed code files."' $rd)
           notes() { jq -r '(.notes // [])[:2][] | "- Minor: " + .' $v; }
+          findings() {   # "where: problem. Fix. Test."; a check's log only when a check failed
+            jq -r '(.fixes // [])[:5] | to_entries[] | "\(.key + 1). " + (.value | if type == "string" then . else
+              "`\(.at // "?")`: \(.problem // "")" + (if (.fix // "") != "" then " **Fix:** " + .fix else "" end)
+              + (if (.test // "") != "" then " **Test:** " + .test else "" end) end)' $v
+            notes
+            [ "$CHECKS_OK" = 1 ] || { echo; echo '```'; tail -c 2500 /tmp/agent/checks.txt; echo '```'
+              echo "Full log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; }
+          }
           if [ "$verdict" = pass ]; then
             { echo "<!-- supervisor:pass -->"
               if [ "$unread" != 0 ]; then echo "👔 **Supervisor review: not complete.** No bug found so far.$read"
@@ -503,19 +511,15 @@ jobs:
             gh pr edit "$PR" --add-reviewer "$OWNER" || true
             [ -z "$N" ] || set_state "$N" awaiting-owner
           elif [ "$rounds" -ge 3 ]; then
-            gh pr comment "$PR" --body "👔 **Supervisor:** 3 fix rounds used; stopping. Owner decision needed."
+            # With what is still open: the owner couldn't decide on a bare "stopping" (handbook#215, 2026-12-25).
+            { echo "👔 **Supervisor:** 3 fix rounds used; stopping. Owner decision needed: merge it as it is, or write here what to do. Still open:"; echo; findings; } > /tmp/agent/c.md
+            gh pr comment "$PR" -F /tmp/agent/c.md
             [ -z "$N" ] || { gh issue edit "$N" --add-label owner:decision; set_state "$N" blocked; }
           else
-            # Findings as "where: problem. Fix. Test."; a check's log only when a check failed.
             { echo "<!-- supervisor:fix -->"
               n=$(jq '(.fixes // [])[:5] | length' $v); [ "$CHECKS_OK" = 1 ] || n="$n, and a failed check"
               echo "👔 **Supervisor review: must fix: $n** (round $((rounds+1)) of 3).$read"; echo
-              jq -r '(.fixes // [])[:5] | to_entries[] | "\(.key + 1). " + (.value | if type == "string" then . else
-                "`\(.at // "?")`: \(.problem // "")" + (if (.fix // "") != "" then " **Fix:** " + .fix else "" end)
-                + (if (.test // "") != "" then " **Test:** " + .test else "" end) end)' $v
-              notes
-              [ "$CHECKS_OK" = 1 ] || { echo; echo '```'; tail -c 2500 /tmp/agent/checks.txt; echo '```'
-                echo "Full log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"; }; } > /tmp/agent/c.md
+              findings; } > /tmp/agent/c.md
             gh pr comment "$PR" -F /tmp/agent/c.md
             [ -z "$N" ] || set_state "$N" changes-requested   # App token: starts the role's workflow again
             # A session's own PR: back to draft. That session follows its PR, pushes the fixes and marks it ready again (app
@@ -633,7 +637,7 @@ jobs:
                 else url=$(gh issue create -R "$GITHUB_REPOSITORY" --title "$name: $(jq -r .title <<<"$pr")" --label "needs:local,source:supervisor,state:ready-to-work" -F /tmp/h.md); fi
               fi
               gh pr comment "$PR" -R "$GITHUB_REPOSITORY" --body "👔 **Supervisor:** this PR is $was, so your comment is now $url. The answer comes here." ;;
-            agent/issue-*) echo "HEAD_REF=$head" >> "$GITHUB_ENV"; echo "N=${head#agent/issue-}" >> "$GITHUB_ENV"
+            agent/issue-*) echo "HEAD_REF=$head" >> "$GITHUB_ENV"; n=${head#agent/issue-}; echo "N=${n%%[!0-9]*}" >> "$GITHUB_ENV"
               # Seen at once (owner, 2026-11-26): an eyes reaction on the owner's comment.
               [ "$REVIEW" = true ] || gh api -X POST "repos/$GITHUB_REPOSITORY/issues/comments/$CID/reactions" -f content=eyes > /dev/null || true ;;
             policy/*) echo "Policy manager PR ($head): the Policy manager session is subscribed to it." ;;
@@ -811,8 +815,14 @@ jobs:
           if [[ "$HEAD" != agent/issue-* ]]; then
             tell_dell "$PR" "" "merged as ${SHA:0:7}. Do what you left for after the merge; if nothing is left, close this issue." || true; exit 0
           fi
-          N=${HEAD#agent/issue-}
-          if [ "$MERGED" != true ]; then set_state "$N" blocked; exit 0; fi
+          N=${HEAD#agent/issue-}; N=${N%%[!0-9]*}
+          if [ "$MERGED" != true ]; then
+            # Closed unmerged: an issue that is closed too is over; an open one says why it stopped.
+            [ "$(gh issue view "$N" --json state --jq .state)" = OPEN ] || exit 0
+            tell_dell "$PR" "$N" "closed without a merge. Go on with the issue another way, or close it with the reason." && exit 0
+            gh issue comment "$N" --body "👔 **Supervisor:** pull request #$PR was closed without a merge, so this stops here. A comment starts it again; close it if it is over."
+            set_state "$N" blocked; exit 0
+          fi
           set_state "$N" done
           tell_dell "$PR" "$N" "merged as ${SHA:0:7}. Do what you left for after the merge; if nothing is left, close this issue." || true
           mkdir -p /tmp/agent
@@ -1070,6 +1080,15 @@ jobs:
             gh issue comment "$N" --body "👔 **Supervisor:** $out (owner's OK in the comment above).$([ "$final" = 1 ] || echo " <!-- wake:dell -->")"
             gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             [ "$final" = 1 ] && gh issue close "$N" --comment "All requested tracks are done." || true
+            # What waited for this version (label wait:production, owner 2026-12-25): store texts and pictures. The DELL goes on.
+            if grep -q production <<<"$to"; then
+              for w in $(gh issue list --state open --label wait:production --json number --jq '.[].number'); do
+                # needs:local, so the DELL's watcher reads it. The label goes only once the DELL was told; else the next look finds it.
+                gh issue edit "$w" --add-label needs:local >/dev/null &&
+                  gh issue comment "$w" --body "👔 **Supervisor:** version code $code is in production. If this waited for it: go on, and if a tick is needed, set state:awaiting-owner. If it waits for a later version, put the label wait:production back. <!-- wake:dell -->" &&
+                  gh issue edit "$w" --remove-label wait:production >/dev/null || echo "::warning::#$w waits for production and could not be told"
+              done
+            fi
           else
             printf '%s\n' "$out" | tail -3
             gh issue comment "$N" --body "👔 **Supervisor:** promotion failed, nothing changed on Play: \`$(printf '%s' "$out" | tail -1 | cut -c1-200)\` <!-- wake:dell -->"
@@ -1566,7 +1585,7 @@ jobs:
           if [ "$IS_PR" = true ]; then
             head=$(gh pr view "$NUM" --json headRefName --jq .headRefName)
             case "$head" in
-              agent/issue-*) N=${head#agent/issue-}; gh issue edit "$N" --add-label agents:takeover >/dev/null ;;
+              agent/issue-*) N=${head#agent/issue-}; N=${N%%[!0-9]*}; gh issue edit "$N" --add-label agents:takeover >/dev/null ;;
               *) gh pr comment "$NUM" --body "👔 **Supervisor:** takeover works on agent PRs (branch \`agent/issue-<n>\`) and issues; this PR is \`$head\`. Add the label to its issue instead."; exit 0 ;;
             esac
           fi
@@ -1583,7 +1602,7 @@ jobs:
             who="the writer"
           fi
           has owner:decision && gh issue edit "$N" --remove-label owner:decision >/dev/null
-          pr=$(gh pr list --head "agent/issue-$N" --state open --json number,url --jq '.[0] // empty | "\(.number) \(.url)"' 2>/dev/null || true)
+          pr=$(gh pr list --state open --limit 100 --json headRefName,number,url --jq '[.[] | select(.headRefName | test("^agent/issue-'"$N"'($|[^0-9])"))][0] // empty | "\(.number) \(.url)"' 2>/dev/null || true)
           msg="👔 **Supervisor:** taking over (your \`agents:takeover\` label)${from:+, from $from}: $who does this now at the high tier${pr:+, on ${pr#* }}. Steps that need a lab device or a console come back as local checks for the DELL; remove the label to return to the normal tiers."
           gh issue comment "$N" --body "$msg" >/dev/null
           [ -z "$pr" ] || [ "$IS_PR" != true ] || gh pr comment "${pr%% *}" --body "$msg" >/dev/null
@@ -1741,7 +1760,7 @@ jobs:
           # label too (owner, 2026-11-29, UPI#4: "I am ignored" after an engineer round stopped on owner:decision).
           has state:awaiting-owner && exit 0
           has owner:decision && gh issue edit "$N" --remove-label owner:decision >/dev/null
-          pr=$(gh pr list --head "agent/issue-$N" --state open --json url --jq '.[0].url // empty')
+          pr=$(gh pr list --state open --limit 100 --json headRefName,url --jq '[.[] | select(.headRefName | test("^agent/issue-'"$N"'($|[^0-9])"))][0].url // empty')
           gh issue comment "$N" --body "👔 **Supervisor:** got your ${EDITED:+edited }comment; starting a new round that reads it${pr:+ and updates $pr}."
           restate state:changes-requested
       # Failure notice (owner, 2026-11-29: "so many gaps"): a step that fails without saying why on GitHub gets a
