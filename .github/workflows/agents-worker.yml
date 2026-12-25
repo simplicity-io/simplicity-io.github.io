@@ -65,7 +65,9 @@ jobs:
           if gh issue view "$N" --json labels --jq '.labels[].name' | grep -qxE 'needs:(local|console)'; then
             echo "Handed to the DELL local agent; no cloud round."; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; fi
           set_state "$N" in-progress
-          B="agent/issue-$N"; echo "B=$B" >> "$GITHUB_ENV"
+          # The issue's open PR may have a suffix (agent/issue-15-79): go on with that one.
+          B=$(gh pr list --state open --limit 100 --json headRefName --jq '[.[].headRefName | select(test("^agent/issue-'"$N"'($|[^0-9])"))][0] // empty') || B=
+          B=${B:-agent/issue-$N}; echo "B=$B" >> "$GITHUB_ENV"
           if git ls-remote --exit-code --heads origin "$B" >/dev/null; then git checkout -q -b "$B" "origin/$B"; else git checkout -q -b "$B"; fi
           mkdir -p /tmp/agent
           { echo "Repository: $GITHUB_REPOSITORY"; echo; } > /tmp/agent/issue.md
