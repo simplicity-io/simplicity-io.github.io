@@ -1069,9 +1069,11 @@ jobs:
           if grep -q production <<<"$to" && ! grep -q '^- \[[xX]\] OK: no blocking issue' <<<"$BODY"; then
             gh issue comment "$N" --body "👔 **Supervisor:** production needs the box \"OK: no blocking issue; ...\"; nothing promoted."; exit 1
           fi
-          # The production gate (rules/QUALITY.md): no passing run for this very versionCode, no production.
-          if grep -q production <<<"$to" && ! gate=$(bash .handbook/scripts/prod-gate-check.sh "$GH_REPO" "$code"); then
-            gh issue comment "$N" --body "👔 **Supervisor:** not promoted to production: $gate. Once it has passed, untick and tick the OK box again. <!-- wake:dell -->"
+          # The release gates (rules/QUALITY.md): the beta gate before alpha or beta, both gates before production, each
+          # for this very versionCode.
+          level=""; grep -qE 'alpha|beta' <<<"$to" && level=beta; grep -q production <<<"$to" && level=production
+          if [ -n "$level" ] && ! gate=$(bash .handbook/scripts/prod-gate-check.sh "$GH_REPO" "$code" "$level" "$N"); then
+            gh issue comment "$N" --body "👔 **Supervisor:** not promoted to $to: $gate. Once it has passed, untick and tick the OK box again. <!-- wake:dell -->"
             gh issue edit "$N" --remove-label play:tick >/dev/null 2>&1 || true
             exit 1
           fi
@@ -1286,7 +1288,7 @@ jobs:
             echo "👔 **Supervisor** · **Release notes for $tracks** (versionCode $code), written by the Supervisor from: $(jq -r '.basis // ""' /tmp/agent/notes.json)"
             echo
             if grep -q production <<<"$to"; then
-              echo "**Production gate:** $(bash "$H/scripts/prod-gate-check.sh" "$GITHUB_REPOSITORY" "$code" || true)"; echo
+              echo "**Release gates:** $(bash "$H/scripts/prod-gate-check.sh" "$GITHUB_REPOSITORY" "$code" production "$N" || true)"; echo
               echo "**Blocking-issue check:**"; jq -r 'if (.blocking // []) == [] then "- none found" else .blocking[] | "- " + . end' /tmp/agent/notes.json; echo
               # Language tiers heads-up (owner, 2026-12-21): never blocking; gone once nothing is missing.
               if jq -e '(.languages // []) | length > 0' /tmp/agent/notes.json >/dev/null; then
