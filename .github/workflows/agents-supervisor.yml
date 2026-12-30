@@ -502,6 +502,16 @@ jobs:
                 gh pr ready "$PR" --undo || true; exit 0
               fi
               gh pr comment "$PR" --body "👔 **Supervisor:** the merge failed (a conflict with main?), so it waits for you."
+            elif [[ "$why" == "the review has a doubt"* ]] && doubt_to_dell "$PR" "$N" "$why"; then
+              # A doubt goes to the repo's DELL session first; the owner hears of it only if it stays open (owner, 2026-12-30:
+              # "Yes, change and merge"). No review request, no "ready for you": the DELL session hands it on, and a day of
+              # silence comes back through scripts/unclaimed.py. Prices, privacy, rights and the rest still go to him below.
+              { echo; echo "<!-- supervisor:doubt -->Doubt: ${why#the review has a doubt: }. The DELL session checks it first"
+                echo "(\`rules/STUDIO.md\` \"Merging\"); the owner gets it only if it stays open."; } >> /tmp/agent/c.md
+              gh pr comment "$PR" -F /tmp/agent/c.md
+              # A cloud role's issue would read as "the cloud role stopped" while the DELL looks: the doubt issue holds it now.
+              [ -z "$N" ] || [ "${DOUBT_SEPARATE:-0}" != 1 ] || set_state "$N" planned || true
+              exit 0
             else
               { echo; echo "Owner merge needed: $why"; } >> /tmp/agent/c.md
               gh pr comment "$PR" -F /tmp/agent/c.md
